@@ -207,7 +207,7 @@ struct VolumeTexture
 
 struct CloudRepairShader
 {
-    ComPtr<ID3D11ComputeShader> shader;
+    ComPtr<ID3D11ComputeShader> tileShader, packedShader;
     DirectX::XMUINT2 pixelsPerGroup{8, 8};
 };
 
@@ -369,6 +369,7 @@ class Renderer
     int rawCloudWidth_ = 0, rawCloudHeight_ = 0, cameraCut_ = -1;
     bool checkerActive_ = false, fullCloudRefresh_ = true;
     uint64_t checkerFrames_ = 0, fullCloudFrames_ = 0;
+    const char *lastRepairMode_ = "none";
     float previousYaw_ = 0, previousPitch_ = 0;
     double previousTime_ = 0;
     double formationPhase_ = 0;

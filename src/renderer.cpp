@@ -404,16 +404,8 @@ ShaderSet Renderer::compileShaders()
     auto compileRepair = [&](CloudRepairShader &repair, const D3D_SHADER_MACRO *defines)
     {
         if (s.buildRepairWorkCS)
-        {
-            cs(L"clouds.hlsl", "PackedRepairCS", repair.shader, defines);
-            if (options_.checkShaders)
-            {
-                ComPtr<ID3D11ComputeShader> tileVariant;
-                cs(L"clouds.hlsl", "RepairCS", tileVariant, defines);
-            }
-            return;
-        }
-        auto code = cs(L"clouds.hlsl", "RepairCS", repair.shader, defines);
+            cs(L"clouds.hlsl", "PackedRepairCS", repair.packedShader, defines);
+        auto code = cs(L"clouds.hlsl", "RepairCS", repair.tileShader, defines);
         ComPtr<ID3D11ShaderReflection> reflection;
         require(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(),
                            IID_PPV_ARGS(reflection.GetAddressOf())), "Reflect cloud repair shader");
@@ -2109,6 +2101,7 @@ void Renderer::frame(double dt, bool focused)
     }
     stamp(5);
 
+    lastRepairMode_ = "none";
     // 4. 風とカメラ移動を補正して履歴を再投影し、未計算画素を再構成する。
     if (!fullCloudRefresh_)
     {
@@ -2134,16 +2127,20 @@ void Renderer::frame(double dt, bool focused)
             const auto &repair = fast ? shaders_.fastClassicRepair : cloudShaders.repair;
             const auto tile = repair.pixelsPerGroup;
             ID3D11Buffer *indirectArguments = nullptr;
-            if (shaders_.buildRepairWorkCS)
+            // Low's quarter-size target makes a tile dispatch cheaper than assembling a work list.
+            const bool packed = options_.packedCloudRepair && options_.quality != Quality::Low
+                                && repair.packedShader.Get();
+            if (packed)
             {
                 prepareRepairWork();
                 input[repairWorkSlot] = repairWork_.srv.Get();
                 input[repairCountSlot] = repairCount_.srv.Get();
                 indirectArguments = repairArgs_.Get();
             }
-            compute(repair.shader.Get(), (cloudWidth_ + tile.x - 1) / tile.x,
+            compute(packed ? repair.packedShader.Get() : repair.tileShader.Get(), (cloudWidth_ + tile.x - 1) / tile.x,
                     (cloudHeight_ + tile.y - 1) / tile.y, 1,
                     {history_[write].uav.Get(), historyMeta_[write].uav.Get()}, input, indirectArguments);
+            lastRepairMode_ = packed ? "packed" : "tile";
         }
     }
     // チェッカーの空画素を修復した後で雲だけをアンチエイリアスする。
@@ -3238,7 +3235,7 @@ std::string Renderer::diagnostics()
     out << "  \"cloud_reconstruction\": {\"enabled\": "
         << (options_.checkerboard ? "true" : "false")
         << ", \"active\": " << (checkerActive_ ? "true" : "false")
-        << ", \"repair_mode\": \"" << (shaders_.buildRepairWorkCS ? "packed" : "tile") << "\""
+        << ", \"repair_mode\": \"" << lastRepairMode_ << "\""
         << ", \"full_refresh\": " << (fullCloudRefresh_ ? "true" : "false")
         << ", \"logical_size\": [" << cloudWidth_ << ", " << cloudHeight_
         << "], \"raw_allocation\": [" << rawCloudWidth_ << ", " << rawCloudHeight_

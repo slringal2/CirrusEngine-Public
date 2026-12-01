@@ -254,39 +254,39 @@
       "control": {
         "runs": [
           {
-            "cloud_shadow": 0.355002,
-            "cloud_march": 4.367144,
-            "temporal": 0.827811,
-            "cloud_total": 5.549957,
-            "frame": 6.5289399999999995,
+            "cloud_shadow": 0.172668,
+            "cloud_march": 3.108143,
+            "temporal": 0.686033,
+            "cloud_total": 3.966844,
+            "frame": 4.5875200000000005,
             "samples": 74,
             "map_bakes": 28
           },
           {
-            "cloud_shadow": 0.163171,
-            "cloud_march": 3.567747,
-            "temporal": 0.73745,
-            "cloud_total": 4.468368,
-            "frame": 4.992821999999999,
+            "cloud_shadow": 0.193602,
+            "cloud_march": 3.173091,
+            "temporal": 0.729961,
+            "cloud_total": 4.096654,
+            "frame": 4.717339,
             "samples": 74,
             "map_bakes": 28
           },
           {
-            "cloud_shadow": 0.279755,
-            "cloud_march": 3.169763,
-            "temporal": 0.716534,
-            "cloud_total": 4.1660520000000005,
-            "frame": 4.772804,
+            "cloud_shadow": 0.184565,
+            "cloud_march": 3.259304,
+            "temporal": 0.68051,
+            "cloud_total": 4.124379,
+            "frame": 4.7220070000000005,
             "samples": 74,
             "map_bakes": 28
           }
         ],
         "median": {
-          "cloud_shadow": 0.279755,
-          "cloud_march": 3.567747,
-          "temporal": 0.73745,
-          "cloud_total": 4.468368,
-          "frame": 4.992821999999999,
+          "cloud_shadow": 0.184565,
+          "cloud_march": 3.173091,
+          "temporal": 0.686033,
+          "cloud_total": 4.096654,
+          "frame": 4.717339,
           "samples": 74,
           "map_bakes": 28
         }
@@ -294,39 +294,39 @@
       "final": {
         "runs": [
           {
-            "cloud_shadow": 0.042657,
-            "cloud_march": 3.834202,
-            "temporal": 2.281697,
-            "cloud_total": 6.158556,
-            "frame": 6.913804,
+            "cloud_shadow": 0.049097,
+            "cloud_march": 2.736573,
+            "temporal": 1.033798,
+            "cloud_total": 3.819468,
+            "frame": 4.619279,
             "samples": 74,
             "map_bakes": 10
           },
           {
-            "cloud_shadow": 0.04703,
-            "cloud_march": 2.860109,
-            "temporal": 1.724097,
-            "cloud_total": 4.631236,
-            "frame": 5.222431,
+            "cloud_shadow": 0.027981,
+            "cloud_march": 2.594342,
+            "temporal": 0.940776,
+            "cloud_total": 3.5630990000000002,
+            "frame": 4.277315,
             "samples": 74,
             "map_bakes": 10
           },
           {
-            "cloud_shadow": 0.04572,
-            "cloud_march": 3.294778,
-            "temporal": 1.991726,
-            "cloud_total": 5.332224,
-            "frame": 5.842444,
+            "cloud_shadow": 0.022268,
+            "cloud_march": 2.327197,
+            "temporal": 0.984988,
+            "cloud_total": 3.334453,
+            "frame": 3.92528,
             "samples": 74,
             "map_bakes": 10
           }
         ],
         "median": {
-          "cloud_shadow": 0.04572,
-          "cloud_march": 3.294778,
-          "temporal": 1.991726,
-          "cloud_total": 5.332224,
-          "frame": 5.842444,
+          "cloud_shadow": 0.027981,
+          "cloud_march": 2.594342,
+          "temporal": 0.984988,
+          "cloud_total": 3.5630990000000002,
+          "frame": 4.277315,
           "samples": 74,
           "map_bakes": 10
         }
@@ -1463,6 +1463,41 @@
   "image_conditions": {
     "window_fps": "1920x1080, high, classic, partly, camera clouds, no UI, no vsync, fixed dt 1/60, 120 warm-up frames, 5 seconds per repeat",
     "gpu_times": "112 frames, first 32 resolved queries excluded, 74 samples, median of three run means. Combined cloud is cloud_shadow + cloud_march + temporal GPU timestamp buckets.",
-    "quality_comparison": "See quality.md. Final display values are in 8-bit levels. Shadow transmittance is linear in [0,1]."
+    "quality_comparison": "See quality.md. Final display values are in 8-bit levels. Shadow transmittance is linear in [0,1].",
+    "low_ablation": "The Low camera-pan series alternated variants on the precursor build. In the published build, Low selects the tile kernel. The paired Low rows above were rerun with automatic selection. Both dispatch methods generated identical PNGs."
+  },
+  "low_repair_ablation": {
+    "packed": {
+      "frame_ms": [
+        5.071617,
+        4.585447,
+        5.1117099999999995
+      ],
+      "png_sha256": "24f3b22279a788aef355d8066a1faa53778759f3a041b553fb99d33c5be1a692"
+    },
+    "tile": {
+      "frame_ms": [
+        4.182669,
+        4.12482,
+        4.075864
+      ],
+      "png_sha256": "24f3b22279a788aef355d8066a1faa53778759f3a041b553fb99d33c5be1a692"
+    },
+    "four": {
+      "frame_ms": [
+        5.204644,
+        5.969006,
+        5.025927
+      ],
+      "png_sha256": "5c9f5963896ffe51e84b7595f9595c9a6ea26188ae6cf53be42d4a80811d3c0b"
+    },
+    "nogrid": {
+      "frame_ms": [
+        5.044844,
+        5.707796,
+        4.893184000000001
+      ],
+      "png_sha256": "e6a2af9c032e70b75a34317e8eaa4a7f82c846bfcaddf784ac235492856fc312"
+    }
   }
 }

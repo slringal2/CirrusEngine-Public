@@ -30,6 +30,8 @@
 3. `BuildRepairArgsCS` は件数から64レーン単位のディスパッチ数を計算する。`PackedRepairCS` は `DispatchIndirect` で起動し、元の画素座標の `traceCloudRay` を実行する。CPUへの件数の読み戻しは不要。
 4. 最後に `CloudAntialiasCS` が表示用履歴を独立して更新する。近距離で雲の中に入った場合は、視錐台ボクセルで積分した手前の散乱と透過率を遠景に合成する。 [修復リスト](../../shaders/cloud_repair_work.hlsl) · [修復レイと近距離の積分](../../shaders/clouds.hlsl) · [雲専用TAA](../../shaders/cloud_antialias.hlsl)
 
+Lowでは通常の雲バッファが画面の縦横1/4になる。リスト作成の追加パスを省き、同じレイマーチでタイル内の要修復画素を直接描く。Medium以上では対応するシェーダーがあればGPUリストを使う。品質の切り替えは次のフレームに反映され、診断の `repair_mode` はそのフレームで実行した `tile`、`packed`、または修復を省略した `none` を示す。
+
 ## 比較に使う設定
 
 | 目的 | 指定または操作 |

@@ -12,7 +12,7 @@ C++側は天候・カメラ・GPUリソースと描画順序を管理し、HLSL�
 | [`shaders/noise.hlsl`](../shaders/noise.hlsl) の `NoiseCS` | 起動時にPerlin-WorleyとWorleyの3Dテクスチャを生成 |
 | [`shaders/common.hlsli`](../shaders/common.hlsli) の `cloudDensity` | 天候・高度・ノイズから、空間中の一点の雲密度を返す |
 | [`shaders/clouds.hlsl`](../shaders/clouds.hlsl) の `CloudCS` | 視線に沿って密度と散乱光を積分する雲の本体 |
-| 同ファイルの `ShadowCS` / `TemporalCS` / `RepairCS` | 地面に落ちる雲影 / 雲の再構成 / 履歴不成立画素の再計算 |
+| 同ファイルの `ShadowCS` / `TemporalCS` / `RepairCS`・`PackedRepairCS` | 地面に落ちる雲影 / 雲の再構成 / 履歴不成立画素の再計算 |
 | [`shaders/atmosphere.hlsl`](../shaders/atmosphere.hlsl) | 太陽透過率LUT、空、大気の遠近効果、地表霧 |
 | [`shaders/scene.hlsl`](../shaders/scene.hlsl) の `CompositePS` | 地形の照明と空・雲・大気・霧を合成する |
 
@@ -83,7 +83,7 @@ LowとMediumでは、視線サンプルを区間の中点に置きます。2相�
 
 4相は `pixel = 2 * id + (phase & 1, phase >> 1)` で2×2のうち1画素を選びます。2相は行ごとに偶奇を逆にして `pixel.x = 2 * id.x + ((id.y + phase) & 1)`、`pixel.y = id.y` とします。奇数の幅と高さは生バッファを切り上げ、画面外の余りを除きます。基本レイ数に、履歴の修復で追加したレイが加わります。
 
-`TemporalCS` は雲と地形の代表距離を照合し、風・局所形状の動き・前後のカメラに従って再投影します。4相の輪郭では履歴の色・深度・年齢を同じ履歴画素から読みます。動きが1論理画素以内で、現在の視線への往復投影、雲深度、年齢（最長3フレーム）、周囲の直接サンプルのRGB・透過率・地形深度がそろった場合に採用します。太陽円盤付近や判定を外れた画素は `RepairCS` が同じ `traceCloudRay` で直接描き直します。
+`TemporalCS` は雲と地形の代表距離を照合し、風・局所形状の動き・前後のカメラに従って再投影します。4相の輪郭では履歴の色・深度・年齢を同じ履歴画素から読みます。動きが1論理画素以内で、現在の視線への往復投影、雲深度、年齢（最長3フレーム）、周囲の直接サンプルのRGB・透過率・地形深度がそろった場合に採用します。太陽円盤付近や判定を外れた画素は同じ `traceCloudRay` で直接描き直します。Lowはタイル単位の `RepairCS`、Medium以上の既定はGPU上で集めた座標を処理する `PackedRepairCS` を使います。 [GPU修復リストの実装](cloud-transport/program.md)
 
 再構成マスク（t19）の下位2ビットは「今回計算 / 履歴 / 修復 / 解析的に透明」、上位ビットは履歴の年齢です。初回・リサイズ・視点や雲スタイルの切り替え・雷などで履歴が無効になると、雲グリッドを全更新します。修復の後に `CloudAntialiasCS` が独立した表示用履歴で細い輪郭を安定させます。F3の表示23、診断JSONの `cloud_reconstruction.phases`・`repair_pixels`・`history_pixels` で再構成の採用状況を確認できます。
 

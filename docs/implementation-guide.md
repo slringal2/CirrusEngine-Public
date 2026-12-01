@@ -29,7 +29,7 @@ flowchart LR
 | 密度と渦の座標変換 | [`formations.hlsli`](../shaders/formations.hlsli): `sampleTowerCloud`, `compositeFormationDensity` |
 | 雲の配置マップと高度LUT | [noise.hlsl](../shaders/noise.hlsl) の CloudMapCS |
 | 通常の雲海・散乱の共通式 | [`common.hlsli`](../shaders/common.hlsli) の `backgroundCloudShape`、`cloudDensitySample` |
-| 雲の描画・自己遮蔽・再構成 | [`clouds.hlsl`](../shaders/clouds.hlsl): `traceCloudRay`, `ShadowCS`, `TemporalCS`, `RepairCS` |
+| 雲の描画・自己遮蔽・再構成 | [`clouds.hlsl`](../shaders/clouds.hlsl): `traceCloudRay`, `ShadowCS`, `TemporalCS`, `RepairCS`, `PackedRepairCS` |
 | 天空光と雨霧 | [atmosphere.hlsl](../shaders/atmosphere.hlsl) の SkyAmbientCS と AerialCS |
 | GPUリソースと描画順 | [`renderer.cpp`](../src/renderer.cpp): `initializeResources`, `resources`, `frame` |
 | 天候の遷移・風・雷 | [`weather.cpp`](../src/weather.cpp): `WeatherSystem` |
@@ -144,7 +144,7 @@ Rは層全体の透過率 `T`、Gは `(1 − T) exp(10 d)` を保持します。
 
 1600×900 / Highの既定では800×450の雲グリッドを2×2に分け、各フレーム1点を計算して400×225の生バッファに詰めます。2相に固定すると400×450です。`--checker-phases 2|4`、`--no-checkerboard` で同じ論理解像度の画素更新量を比較できます。出力と同じ解像度の全画素で照明を比較する場合は `--cloud-buffer full --no-checkerboard --full-cloud-lighting` を使います。
 
-前フレームの色と代表距離をカメラ・風・渦の移動に合わせて再投影します。4相の輪郭では動きが1論理画素以内で、雲と地形の深度・履歴年齢・直接計算した近傍色と透過率が整合する場合に限り、最大3フレームの履歴を受け入れます。履歴が成立しなかった画素だけを `RepairCS` が再積分し、`CloudAntialiasCS` がその結果を含めた表示を安定させます。カメラカットや雷の発光では全画素を更新します。
+前フレームの色と代表距離をカメラ・風・渦の移動に合わせて再投影します。4相の輪郭では動きが1論理画素以内で、雲と地形の深度・履歴年齢・直接計算した近傍色と透過率が整合する場合に限り、最大3フレームの履歴を受け入れます。履歴が成立しなかった画素だけをLowの `RepairCS` またはMedium以上の `PackedRepairCS` が再積分し、`CloudAntialiasCS` がその結果を含めた表示を安定させます。カメラカットや雷の発光では全画素を更新します。
 
 ## 8. 天候と動作の確認
 
