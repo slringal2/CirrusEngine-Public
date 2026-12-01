@@ -24,7 +24,9 @@ inline constexpr UINT cloudTypeTextureSlot = 45; // shaders/common.hlsli の t45
 inline constexpr std::size_t textureCloudLayerCount = 3;
 inline constexpr UINT cloudRegionTypeSlot = cloudTypeTextureSlot + static_cast<UINT>(textureCloudLayerCount);
 inline constexpr UINT cloudRegionCoverageSlot = cloudRegionTypeSlot + 1;
-inline constexpr UINT shaderResourceCount = cloudRegionCoverageSlot + 1;
+inline constexpr UINT lightDensitySlot = cloudRegionCoverageSlot + 1; // t50
+inline constexpr UINT repairWorkSlot = lightDensitySlot + 1, repairCountSlot = repairWorkSlot + 1;
+inline constexpr UINT shaderResourceCount = repairCountSlot + 1;
 using ShaderResources = std::array<ID3D11ShaderResourceView *, shaderResourceCount>;
 enum class Quality
 {
@@ -122,11 +124,14 @@ struct Options
     bool automatic = false, vsync = true, debugLayer = false;
     bool weatherDemo = false, rain = true, lightning = true;
     bool fullCloudLighting = false;
+    bool lightDensityGrid = true;
+    bool packedCloudRepair = true;
     bool ssao = true, screenShadows = true, grassShadows = true;
     bool cloudTaa = true, checkerboard = true, classicFast = false, nearCloudVoxels = true;
     bool textureCloudLayers = true;
     // 0: quality preset, 1: full, 2: half width/height, 4: quarter width/height.
     int cloudDivisor = 0;
+    int checkerPhases = 0; // 0 selects the quality preset.
     std::string formationMode = "none";
     std::filesystem::path formationFile;
     float formationStrength = 1, formationScale = 1, formationSpeed = 1;
@@ -181,6 +186,7 @@ struct FrameData
     std::array<DirectX::XMFLOAT4, textureCloudLayerCount> textureCloudLayers;
     std::array<DirectX::XMFLOAT4, textureCloudLayerCount> textureCloudMaps;
     DirectX::XMFLOAT4 textureCloudRegions;
+    DirectX::XMFLOAT4 lightDensityRegion;
 };
 
 static_assert(sizeof(FrameData) % 16 == 0, "D3D11 constant buffer alignment");
@@ -199,22 +205,31 @@ struct VolumeTexture
     ComPtr<ID3D11UnorderedAccessView> uav;
 };
 
+struct CloudRepairShader
+{
+    ComPtr<ID3D11ComputeShader> shader;
+    DirectX::XMUINT2 pixelsPerGroup{8, 8};
+};
+
 struct CloudShaderSet
 {
-    ComPtr<ID3D11ComputeShader> mapCS, nearCloudCS, shadowCS, marchCS, repairCS;
+    ComPtr<ID3D11ComputeShader> mapCS, nearCloudCS, shadowCS, marchCS, densityCS, integralCS;
+    CloudRepairShader repair;
 };
 
 struct ShaderSet
 {
+    ComPtr<ID3D11ComputeShader> buildRepairWorkCS, buildRepairArgsCS;
     ComPtr<ID3D11VertexShader> geometryVS, shadowVS, fullscreenVS, rainVS, meshVS, grassVS,
         grassShadowVS;
     ComPtr<ID3D11PixelShader> geometryPS, compositePS, rainPS, meshPS, meshShadowPS, resolveEdgesPS,
         grassPS;
     ComPtr<ID3D11ComputeShader> noiseCS, weatherCS, transmittanceCS, skyCS, skyAmbientCS,
         temporalCS, cloudAntialiasCS, aerialCS, grassPlacementCS, nearCloudIntegrateCS, screenLightingCS;
-    ComPtr<ID3D11ComputeShader> fastClassicMarchCS, fastClassicTemporalCS, fastClassicRepairCS,
-        cloudOcclusionCS;
+    ComPtr<ID3D11ComputeShader> fastClassicMarchCS, fastClassicTemporalCS, cloudOcclusionCS;
+    CloudRepairShader fastClassicRepair;
     std::array<CloudShaderSet, 2> cloudStyles;
+    bool generalFourPhase = false;
     ComPtr<ID3D11InputLayout> geometryLayout, meshLayout;
 };
 
@@ -263,7 +278,10 @@ class Renderer
     void updateNearClouds();
     VolumeTexture makeVolume(int width, int height, int depth, DXGI_FORMAT format);
     void updateCloudOcclusion(bool shareLighting, const DirectX::XMFLOAT4 &previousSun);
-    void makeCloudRawTargets();
+    void updateLightDensity(bool shareLighting);
+    int checkerPhases(const ShaderSet &set) const;
+    void makeCloudRawTargets(int phases);
+    void prepareRepairWork();
     bool fastClassic() const;
     void setGeometryProjection(const DirectX::XMFLOAT4X4 &projection);
     void drawGeometry(bool shadow, bool localPass = false);
@@ -271,7 +289,8 @@ class Renderer
     void moveCamera(float forward, float side, float vertical, double dt, bool fast);
     void drawRain();
     void compute(ID3D11ComputeShader *shader, int x, int y, int z,
-                 const std::vector<ID3D11UnorderedAccessView *> &outputs, ShaderResources inputs);
+                 const std::vector<ID3D11UnorderedAccessView *> &outputs, ShaderResources inputs,
+                 ID3D11Buffer *indirectArguments = nullptr);
     ShaderResources resources() const;
     void drawUi();
     void drawMainControls();
@@ -335,6 +354,10 @@ class Renderer
         cloudMap_, cloudHeightLut_, shadowMap_, transmittance_, sky_, skyAmbient_, cloudRaw_,
         metaRaw_, reconstruction_, previousReconstruction_, screenVisibility_;
     VolumeTexture cloudOcclusion_, nearCloudLight_, nearCloud_, nearCloudMoment_;
+    VolumeTexture lightDensity_, integratedLight_;
+    Texture repairWork_, repairCount_;
+    ComPtr<ID3D11Buffer> repairArgs_;
+    ComPtr<ID3D11UnorderedAccessView> repairArgsUav_;
     // 前回を読みながら今回を書けるよう、雲と代表距離の履歴を2組で交互に使う。
     std::array<Texture, 2> history_, historyMeta_;
     Texture antialiasedCloud_, antialiasedMeta_;
@@ -365,7 +388,9 @@ class Renderer
     DirectX::XMFLOAT2 shadowWind_{};
     float shadowType_ = -1, shadowControls_ = -1;
     double shadowTime_ = -1;
-    uint64_t shadowFrame_ = 0, shadowUpdates_ = 0;
+    DirectX::XMFLOAT3 shadowCamera_{};
+    float shadowWarp_ = 0;
+    uint64_t shadowUpdates_ = 0;
     struct CloudOcclusionSource
     {
         DirectX::XMFLOAT4 region{}, layer{}, sun{}, wind{};
@@ -374,6 +399,19 @@ class Renderer
     } cloudOcclusionSource_;
     bool rebuildCloudOcclusion_ = false;
     uint64_t cloudOcclusionUpdates_ = 0;
+    struct LightDensitySource
+    {
+        DirectX::XMFLOAT4 region{}, layer{}, weather{}, shape{}, wind{};
+        DirectX::XMFLOAT2 windDirection{}, cameraXZ{};
+        float mapSun = 0;
+        CloudStyle style = CloudStyle::Classic;
+    } lightDensitySource_;
+    bool rebuildLightDensity_ = false;
+    uint64_t lightDensityUpdates_ = 0;
+    bool rebuildIntegratedLight_ = false;
+    DirectX::XMFLOAT4 integratedLightSun_{};
+    float integratedLightSteps_ = 0, integratedLightTop_ = 0;
+    uint64_t integratedLightUpdates_ = 0;
     uint64_t nearCloudUpdates_ = 0;
     uint32_t lightningSerial_ = 0;
     DirectX::XMFLOAT3 lightningSource_{}, lightningTarget_{};
@@ -392,6 +430,9 @@ class Renderer
 
     std::array<Timing, 6> timing_;
     std::array<double, 8> gpuMs_{};
+    // Capture statistics include every resolved frame after startup, including shadow refreshes.
+    static constexpr uint64_t gpuWarmupSamples = 32;
+    std::array<double, 8> gpuPassSums_{};
     uint64_t timingSamples_ = 0;
     bool timingActive_ = false;
     Timing *activeTiming_ = nullptr;

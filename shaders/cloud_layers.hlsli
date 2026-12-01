@@ -211,10 +211,20 @@ float nearbyTextureCloudExtinction(float3 p)
     return extinction;
 }
 
-float integratedCloudProfile(float h)
+// Average of 1-h² over the part of the segment inside [-1,1]. Factoring the
+// difference of cubes preserves the density for nearly tangent rays and thin slices.
+float meanCloudProfile(float a, float b)
 {
-    h = clamp(h, -1, 1);
-    return h * (1 - h * h / 3);
+    float lo = clamp(min(a, b), -1, 1);
+    float hi = clamp(max(a, b), -1, 1);
+    float span = abs(b - a);
+    if (span < 0.00001)
+    {
+        float middle = (a + b) * 0.5;
+        return saturate(1 - middle * middle);
+    }
+    float average = 1 - (lo * lo + lo * hi + hi * hi) / 3;
+    return saturate(average * ((hi - lo) / span));
 }
 
 struct TextureCloudFootprint
@@ -226,7 +236,7 @@ struct TextureCloudFootprint
 TextureCloudFootprint projectTextureCloudFootprint(float3 origin, float3 ray, float distance,
                                                   float3 rayDx, float3 rayDy)
 {
-    float3 normal = (origin + ray * distance - PLANET_CENTER) / PLANET_RADIUS;
+    float3 normal = (origin + ray * distance - planetCenter()) / PLANET_RADIUS;
     // Project one-pixel ray differentials onto the local tangent of the cloud shell.
     // Limit growth near a grazing intersection, where the tangent approximation breaks down.
     float facing = dot(normal, ray);
@@ -309,12 +319,7 @@ float textureCloudOpticalDepth(float3 origin, float3 ray, float4 hit, float scal
         float2 column = textureCloudColumn(texel, layerIndex);
         float a = (h0 - column.x) / column.y;
         float b = (h1 - column.x) / column.y;
-        float delta = b - a;
-        float mid = (a + b) * 0.5;
-        // テクスチャを読む回数を抑えながら、各柱の鉛直密度を解析的に積分する。
-        float meanDensity = abs(delta) > 0.0001
-            ? saturate((integratedCloudProfile(b) - integratedCloudProfile(a)) / delta)
-            : saturate(1 - mid * mid);
+        float meanDensity = meanCloudProfile(a, b);
         float density = regionalCloudDensity(texel.r * texel.a, region);
         tau += stepLength * layer.z * density * meanDensity / column.y;
         h0 = h1;

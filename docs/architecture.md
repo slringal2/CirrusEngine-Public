@@ -43,7 +43,7 @@ T *= attenuation;
 
 **地形影**は2048²の深度シャドウマップです。65km四方の正射影と3×3の比較PCFを使います。ラスタライズ時の深度バイアスは200、傾きバイアスは1.5、比較時の追加バイアスは0.0004です。
 
-**雲の散乱**はHenyey–Greenstein位相関数と太陽側の雲密度を使います。`single` は単一散乱、`multiple` は減衰と指向性を弱めた高次散乱の近似です。Classicは上方の雲密度でも天空光を減衰させます。Cumulusは天空LUTを集約した環境光を使います。**大気の散乱**はRayleigh散乱・Mie散乱近似・オゾン吸収から計算します。地表霧も雲影と地形影を受け、光芒を作ります。
+**雲の散乱**はHenyey–Greenstein位相関数と太陽へ向かう光路の光学的厚さを使います。`single` は単一散乱、`multiple` は減衰と指向性を弱めた高次散乱の近似です。両スタイルとも雲層の中間高度で積分した上半球の天空光を受け、Classicでは上に重なる雲がその光をさらに弱めます。**大気の散乱**はRayleigh散乱・Mie散乱近似・オゾン吸収から計算します。地表霧も雲影と地形影を受け、光芒を作ります。
 
 ## 天候と風の連続性
 
@@ -59,11 +59,13 @@ LowとMediumでは、視線サンプルを区間の中点に置きます。2相�
 
 雲層から離れた視点では、天頂寄りの遠景レイのサンプル上限を地平線側の65%まで下げます。遠景の輪郭を侵食するノイズは、レイの歩幅と画素の投影幅からミップを選びます。Classicの細粒が画素内で平均化される範囲では、低周波側のサンプルで代用します。被覆率・高度と粗い形状から密度がゼロと分かる点では、残りのノイズ参照を省きます。 [Nubis（SIGGRAPH 2017、スライド95–96）](https://www.advances.realtimerendering.com/s2017/Nubis%20-%20Authoring%20Realtime%20Volumetric%20Cloudscapes%20with%20the%20Decima%20Engine%20-%20Final%20.pdf)
 
-太陽側の遮蔽は、LowとMediumで歩幅が広がるほど粗い詳細ノイズを使います。Lowでは最遠の2区間をまとめ、積分の終点を保ちながら最大5サンプルにします。`--full-cloud-lighting` では太陽側の細部をミップ0で読み、Lowも最大6サンプルで積分します。診断JSONの `cloud_optimization` で安定サンプリングと太陽側の最大ステップ数を確認できます。
+直接照明の積分は球面上の雲頂までの距離・画質・光学的厚さで打ち切ります。Low / Medium / Highでは先頭の光路が約188 mを超えると、すでに求めた視線側の密度を含む4点のGauss–Radau則を使い、新たな密度参照を1回節約します。Lowは遠い2区間もまとめます。照明を直接計算したときの新たな太陽側密度参照の上限は順に4 / 7 / 11回、Ultraは16回です。`--full-cloud-lighting` では6 / 8 / 12 / 16回です。[積分点と重み](implementation-guide.md#6-スキャッタリングと影)
 
-Low / Medium / Highでは、同じ視線上で最後に照明を評価した点と近く、密度差も小さい場合に照明の遮蔽を共有します。Cumulusで共有するのは奇数ステップです。距離の上限は描画ピクセルの世界サイズから20～160 mに制限します。許容する密度差は `max(0.04, 現在密度 × 0.2)` で、それを超える点や空白を挟む点は計算し直します。密度・透過率・代表距離は全視線サンプルで積分します。Ultraと `--full-cloud-lighting` では照明共有を無効にします。
+同じ視線で隣り合う点は、太陽光路の横方向への移動と密度差が小さければ照明を共有します。直近2回の評価から光学的厚さと天空可視率の変化率を求め、現在位置まで外挿します。通常の距離上限は180 mで、暗く濃い部分だけ1.3倍に広げます。空隙で履歴を切り、光路が大きく変わる箇所は直接評価します。Cumulusでは奇数ステップのみ再利用します。Ultraと `--full-cloud-lighting` は視線上の照明を直接評価します。
 
-雲影は最大4フレーム、シミュレーション時間で最大約1/15秒間共有します。生成後の風の移動量を `CloudPerformance.xy` で渡し、地表・霧・雨からの参照座標を毎フレーム補正します。雲層・雲形・太陽・範囲・有効フラグの変化、リサイズ、シェーダー再読み込みではすぐに更新します。透過率が0.001を下回ると雲影の積分を打ち切ります。
+通常のClassic / Cumulusで複数の視線が共有するのは、風を差し引いた座標系に置く30.72 km四方の2つの格子です。最初に192×48×192のRG16Fへ侵食後・侵食前の密度を保存し、次に128×32×128のRGBA16Fへ太陽側の光学的厚さ、天空側の光学的厚さ、局所密度、太陽側の厚さの二次モーメントを保存します。合計10.75 MiBで、必要時に確保します。太陽が動いたときは光学的厚さを更新でき、雲形・風・格子範囲の変化では密度から更新します。太陽の近く、薄い局所形状の密度差や遮蔽の分散が大きい場所、近景の変形に掛かる光路は直接積分へ戻します。大型雲や天候遷移中、低い太陽では通常格子を使いません。`--no-light-density-grid` でこの格子の効果を比較できます。[密度の生成](../shaders/cloud_light_density.hlsl) · [光学的厚さの積分](../shaders/cloud_light_integral.hlsl)
+
+雲影マップは前回生成した投影範囲を保持し、風の移動量で参照座標を補正します。太陽の移動で影が投影面にずれる距離の許容値は通常0.5テクセル、Ultraは0.25テクセルです。雲が照らされている間、シミュレーション時間で最大0.20秒、Ultraでは0.10秒ごとに更新します。渦の動き・カメラ近くの雲の変形・範囲移動・雲層や天候の変更でも更新します。`--full-cloud-lighting` は毎フレーム更新します。
 
 大気の太陽透過率LUTは太陽角・高度の全域を保存しており、カメラや太陽の現在角度には依存しません。エアロゾル倍率が変わったときとシェーダー再読み込み時だけ再生成します。診断JSONの `cloud_optimization` に照明共有の有効状態・雲影/LUTの更新回数・雲影の経過時間を記録します。
 
@@ -71,34 +73,25 @@ Low / Medium / Highでは、同じ視線上で最後に照明を評価した点�
 
 雲の論理解像度はLowが画面の縦横1/4、Medium/Highが縦横1/2、Ultraが等倍です。`--cloud-buffer full|half|quarter|auto` で画質プリセットから独立して変更できます。ここでhalfは**縦横とも半分、面積は1/4**です。地形・最終合成・雨の解像度は変えません。
 
-既定では、この雲用グリッドのうち `(x + y) & 1 == frame & 1` の画素だけをレイマーチします。`CloudCS` のスレッド座標から次のように論理画素へ戻すため、半数を計算しないだけでなく、生の雲と距離のテクスチャを横方向に半分に詰めて保存できます。
+`Renderer::checkerPhases` が選ぶ通常スタイルの既定値はLow / Ultraで2相、Medium / Highで4相です。`--checker-phases 2|4` で固定でき、F7または `--no-checkerboard` で全画素を直接描けます。旧 `--shader-dir` の通常版は、コンパイル済み時間再構成シェーダーの履歴年齢テクスチャ（t30）を検査して対応する2相へ戻ります。
 
-```hlsl
-pixel.x = id.x * 2 + ((id.y + parity) & 1);
-pixel.y = id.y;
-```
+| 1600×900 / High | 雲の論理グリッド | 生バッファ | 通常フレームの基本レイ数 |
+| --- | --- | --- | ---: |
+| 4相（既定） | 800×450 | 400×225 | 90,000 |
+| 2相 | 800×450 | 400×450 | 180,000 |
+| 全画素 | 800×450 | 800×450 | 360,000 |
 
-1600×900 / Highでは、再構成用の履歴は800×450、生バッファは400×450です。毎フレームの基本レイ数は180,000本、画面ピクセル数の1/8になります。修復が必要な画素は追加で計算します。奇数幅は切り上げ、余ったセルを初期化します。履歴2組は論理解像度のままなので、全VRAM使用量が半減するという意味ではありません。
+4相は `pixel = 2 * id + (phase & 1, phase >> 1)` で2×2のうち1画素を選びます。2相は行ごとに偶奇を逆にして `pixel.x = 2 * id.x + ((id.y + phase) & 1)`、`pixel.y = id.y` とします。奇数の幅と高さは生バッファを切り上げ、画面外の余りを除きます。基本レイ数に、履歴の修復で追加したレイが加わります。
 
-`TemporalCS` は全800×450画素を処理します。未計算画素の代表距離は、同じ地形深度の上下左右の計算済み画素から推定します。雲の世界位置を風の移動分だけ戻し、前回のカメラへ投影してRGB・透過率・距離の履歴を取得します。雲距離、地形による遮蔽、画面範囲、現在の視線への戻り位置を照合し、有効な履歴を今回の近傍の色範囲へ制限します。今回計算した画素はTAA、未計算画素は履歴を採用します。
+`TemporalCS` は雲と地形の代表距離を照合し、風・局所形状の動き・前後のカメラに従って再投影します。4相の輪郭では履歴の色・深度・年齢を同じ履歴画素から読みます。動きが1論理画素以内で、現在の視線への往復投影、雲深度、年齢（最長3フレーム）、周囲の直接サンプルのRGB・透過率・地形深度がそろった場合に採用します。太陽円盤付近や判定を外れた画素は `RepairCS` が同じ `traceCloudRay` で直接描き直します。
 
-履歴不成立の未計算画素は `RepairCS` が **同じ `traceCloudRay`** で計算し直します。地形までに雲層と交差しない視線は、解析的に透明と確定できます。これらの判定により、地形の端や新しく画面に入った部分を空間補間だけで埋めることを避けています。
-
-履歴が全体として使えない初期フレーム、リサイズ、F4の雲スタイル変更、F5、視点リセット、大きな位置・向きの変更、急な雲層変更、0.12秒を超えるシミュレーションの進行、雷の閃光時は、全論理画素を履歴出力へ直接描きます。次の有効フレームから半数描画を再開します。速い操作や雷が続く場面では、このため速度の改善が小さくなります。
-
-SRV t19のR32_UINTマスクは `0=今回計算 / 1=履歴再利用 / 2=再計算 / 3=解析的に透明` です。Temporalがu2へ書き、RepairはそのSRVだけを読んで履歴出力のu0/u1へ書きます。履歴の読み側を切り替えるのは修復後なので、D3D11で同じリソースをSRVとUAVへ同時に束縛しません。
-
-F7、またはパネルの `CB [F7]` で切り替えられます。`--no-checkerboard` は全雲グリッドを毎フレーム計算する比較モードです。テクスチャ表示23で計算・再利用・修復・透明を確認できます。19/20は詰めた生テクスチャの実寸で表示し、全更新フレームでは直接描画した全幅の履歴を表示します。保存JSONの `cloud_reconstruction` が実バッファ寸法とGPUマスクの各画素数、全更新・半数描画の回数を記録します。
+再構成マスク（t19）の下位2ビットは「今回計算 / 履歴 / 修復 / 解析的に透明」、上位ビットは履歴の年齢です。初回・リサイズ・視点や雲スタイルの切り替え・雷などで履歴が無効になると、雲グリッドを全更新します。修復の後に `CloudAntialiasCS` が独立した表示用履歴で細い輪郭を安定させます。F3の表示23、診断JSONの `cloud_reconstruction.phases`・`repair_pixels`・`history_pixels` で再構成の採用状況を確認できます。
 
 ## Classicの4相描画と遮蔽共有
 
-`--classic-fast` のClassicでは、生バッファの幅と高さをそれぞれ半分にし、4フレームで2×2の各位置を1回ずつ描きます。たとえば1080p / Highでは480×270の生バッファから960×540の雲を再構成します。そのフレームで描いた近傍4点から雲と地形の深度を照合し、風と視点を補正して履歴を引き継ぎます。診断JSONの `cloud_reconstruction.phases` は使う位相数です。
+`--classic-fast` のClassicは通常4相で、区間内のジッターも2×2で共有します。独自の128×24×128格子に、直接積分した太陽側の光学的厚さ・天空可視率・局所密度と分散判定用の値を保存します。32 km四方の範囲を風に追従させ、雲内部の密度と遮蔽が近いサンプル間で補間値を使います。薄い雲、逆光、近距離、天候遷移や局所形状がある場合は直接積分します。Ultraと `--full-cloud-lighting` は照明共有を無効にします。4相の表示・履歴検証は通常のClassic / Cumulusと共通です。
 
-Classic Fastは2×2画素の区間内サンプル位置をそろえ、通常描画と修復で同じ遮蔽の共有条件を使います。再構成マスクは下位2ビットに描画・履歴・修復・透明を、上位ビットに履歴の経過フレーム数を記録します。深度・透過率・輝度の照合を通った履歴色を採用し、3フレームより古い履歴と照合に失敗した画素を描き直します。雲の輪郭と太陽円盤の周辺も直接レイマーチします。F7で画素の間引きを切り替えられます。
-
-128×24×128の3Dテクスチャに、Classicの太陽側の光学的厚さと上方120・360・900 mから求める天空光の可視性を保存します。格子は風の移動を差し引いたXZと雲層内の高度で配置します。複数の視線サンプルが補間値を共有する条件は、サンプルの密度が近く、補間に使った格子点の遮蔽と密度のばらつきが小さいことです。近距離、逆光の中心付近、薄い雲や遮蔽の変化が大きい箇所では直接積分します。時刻進行中は太陽の向きが一定以上変わると格子を更新します。急な時刻変更、天候の遷移中、大型雲の配置中は直接積分します。`--full-cloud-lighting` とUltraでは照明共有を無効にします。キャッシュの更新を含むGPU時間は `cloud_march` に集計します。
-
-`--camera-path pan|cut` は固定時刻での比較用経路です。panは平行移動と回転、cutは2秒ごとに谷→雲上→雲中を切り替えます。手動入力の確認とは別に、再投影と履歴破棄の画像検証に使えます。
+`--camera-path pan|cut` は移動やカットで履歴の採否を観察する経路です。panは平行移動と回転、cutは2秒ごとに谷・雲上・雲中の視点を切り替えます。
 
 ## 近距離の雲ボクセル
 
@@ -130,7 +123,7 @@ Classic Fastは2×2画素の区間内サンプル位置をそろえ、通常描�
 
 `cloudDensitySample`は密度と、その点に寄与する雲の局所的な正規化高度を返します。通常の雲海、入道雲、渦の寄与を密度で重み付けし、天空光・雷の高度依存に使います。全領域を含む広い積分用の高さで通常雲の照明を正規化する処理は廃止しました。影や消散だけが必要な場所はfloat版の `cloudDensity` を使います。
 
-背景の球殻と各領域の保守的AABBの交差をまとめ、視線が大型雲を通る場合だけ積分区間を広げます。AABBには球面高度の曲率と傾きの余裕を含めます。最小雲底・最大雲頂を太陽方向の自己遮蔽と雲影へも渡すので、背景の雲頂で大型雲を切りません。雲影は背景高度までの40区間を維持し、それより上を通る場合だけ24区間を追加します。
+背景の球殻と各領域の保守的AABBの交差をまとめ、視線が大型雲を通る場合だけ積分区間を広げます。AABBには球面高度の曲率と傾きの余裕を含めます。最小雲底・最大雲頂を太陽方向の自己遮蔽と雲影へも渡すので、背景の雲頂で大型雲を切りません。雲影の積分では各光線に当たる背景球殻と局所形状の区間だけを使い、背景の雲頂を境に上下へサンプルを割り振ります。
 
 `previousCloudPosition` / `currentCloudPosition` は風の移動に加え、渦の半径別の角速度×今回の積算位相差を戻す／進める関数です。TemporalCSの再投影と距離照合で両方を使います。領域変更・強度・サイズ変更は履歴と雲影を破棄し、渦が回転している間は雲影を毎フレーム更新します。Pでシミュレーションを止めると回転位相も止まります。
 
@@ -213,18 +206,18 @@ The cloud placement pass bakes a 512² two-channel map and a 1×128 height LUT f
 1. **Atmosphere transmittance**: 256×64 RGB LUT integrating Rayleigh, aerosol extinction and ozone to the top of the atmosphere. The LUT is refreshed for the weather-dependent aerosol coefficient.
 2. **Cloud shadows** use a 48 km sun-space map. High quality uses 768². March from the light to obtain transmittance and an effective occluder depth. Store the exponential depth term for mip filtering and evaluate it at the receiver depth.
 3. **Geometry** writes terrain, vegetation and models to the G-buffer and D32 depth. Exploration streams terrain tiles and draws nearby plants into an additional 2048² directional shadow map.
-4. **Sky** integrates atmospheric scattering into a camera-oriented 320×180 radiance texture. Reduce a separate set of hemispherical sky samples to an ambient color. Add the sun disk at full resolution during composition.
-5. **Clouds** clip their ray interval against the scene depth. Halve the step up to three times when the coarse cloud shape is present. Integrate front to back and terminate after strong extinction. The secondary ray toward the sun starts with a 35 m step, then grows geometrically and samples the shadow map at its endpoint. Evaluate two HG octaves and reuse light visibility for sky ambient. Output premultiplied cloud radiance, transmittance and opacity-weighted distance.
-6. **Temporal resolve**: reproject the representative cloud position through the previous camera, subtracting the integrated wind displacement. Reject invalid projection, depth mismatch and occlusion; clamp history to the current 3×3 neighborhood. Resize, shader reload, large light changes and teleport invalidate history.
+4. **Sky** integrates atmospheric scattering into the 320×180 view texture. Two hemisphere reductions supply ambient light at the camera and at mid-cloud altitude. The sun disk is added at full resolution during composition.
+5. **Clouds** clip the primary ray against scene depth, refine intervals at the boundary and integrate front to back. A shared light volume or a procedural secondary ray estimates optical depth. Cumulus extends the short secondary ray with the cloud shadow map. The outputs carry cloud radiance, remaining transmittance and representative distance.
+6. **Temporal resolve** reprojects with camera and cloud motion, checks depth, opacity and neighborhood color, then directly traces rejected pixels. Four-phase history has a three-frame age limit. The separate cloud AA pass follows repair.
 7. **Aerial / fog** integrates the atmosphere to the representative cloud or geometry depth. Integrate height fog and a rain veil from the lower cloud map with cloud and terrain shadowing to produce volumetric light shafts.
 8. **Deferred composition** evaluates a GGX sun and hemispherical ambient from the G-buffer, with cloud and terrain shadows. Where the river surface is visible, it combines the shaded riverbed with reflections before applying aerial perspective and fog. Reflections use the existing sky and cloud buffers and trace visible banks against the depth buffer. Cloud and aerial upsampling reject depth discontinuities. The composite uses an ACES approximation and display gamma before drawing controls.
 
-| Quality | Cloud resolution | Max. distant view samples | Max. light samples | Cloud shadow map |
-| --- | --- | --- | --- | --- |
-| Low | Quarter | 160 | 5（照明比較時は6） | 256² |
-| Medium | Half | 224 | 8 | 512² |
-| High | Half | 384 | 12 | 768² |
-| Ultra | Full | 640 | 16 | 1536² |
+| Quality | Cloud resolution | Distant view budget | Max. new procedural sun samples (default / full lighting) | Default phases, ordinary styles | Cloud shadow map |
+| --- | --- | ---: | ---: | ---: | --- |
+| Low | Quarter | 160 | 4 / 6 | 2 | 256² |
+| Medium | Half | 224 | 7 / 8 | 4 | 512² |
+| High | Half | 384 | 11 / 12 | 4 | 768² |
+| Ultra | Full | 640 | 16 / 16 | 2 | 1536² |
 
 All dispatch sizes round upward and shader bounds checks support odd-sized windows. Texture read/write bindings are explicitly cleared between passes. Shader reload constructs a complete candidate set before swapping it in.
 

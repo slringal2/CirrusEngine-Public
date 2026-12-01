@@ -347,9 +347,8 @@ float3 surfaceLighting(float2 uv, float depth)
 
 #include "river_water.hlsli"
 
-float4 upsampleClouds(float2 uv, float scene)
+float4 bilateralClouds(float2 uv, float scene)
 {
-    // 低解像度の雲を4近傍から補間する。地形との距離差で重みを落とし縁漏れを抑える。
     float2 p = uv * RenderSize.xy - 0.5;
     int2 base = (int2)floor(p);
     float2 f = frac(p);
@@ -374,6 +373,19 @@ float4 upsampleClouds(float2 uv, float scene)
         }
 
     return sum > 0.00001 ? value / sum : float4(0, 0, 0, 1);
+}
+
+float4 upsampleClouds(float2 uv, float scene)
+{
+    // Every tap has unit depth weight in unobstructed sky. Hardware filtering avoids
+    // four metadata/color pairs there. Terrain silhouettes keep the bilateral path.
+    float4 color = 0;
+    [branch]
+    if (scene == Atmosphere.z && all(CloudMetadata.GatherGreen(LinearClamp, uv) == Atmosphere.z))
+        color = CloudTexture.SampleLevel(LinearClamp, uv, 0);
+    else
+        color = bilateralClouds(uv, scene);
+    return color;
 }
 
 float3 aces(float3 x)
@@ -413,13 +425,13 @@ AerialSample upsampleAerial(float2 uv, float scene, bool hasCloud)
         for (int x = 0; x < 2; x++)
         {
             int2 q = clamp(base + int2(x, y), int2(0, 0), int2(w, h) - 1);
-            float2 qUV = (q + 0.5) / size;
-            float depth = sceneDistance(qUV);
+            float4 air = AerialScatter.Load(int3(q, 0));
+            float depth = air.a * Atmosphere.z;
             float depthTolerance = max(80, scene * 0.035);
             float bilinear = (x ? f.x : 1 - f.x) * (y ? f.y : 1 - f.y);
             float difference = abs(depth - scene) / depthTolerance;
             float weight = bilinear * exp(-min(difference, 40));
-            sampleValue.scattering += AerialScatter.Load(int3(q, 0)).rgb * weight;
+            sampleValue.scattering += air.rgb * weight;
             sampleValue.transmission += AerialTransmittance.Load(int3(q, 0)).rgb * weight;
             sampleValue.fog += FogTexture.Load(int3(q, 0)) * weight;
             sum += weight;

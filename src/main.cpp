@@ -85,8 +85,19 @@ cirrus::Options arguments()
             o.lightning = false;
         else if (a == L"--full-cloud-lighting")
             o.fullCloudLighting = true;
+        else if (a == L"--no-light-density-grid")
+            o.lightDensityGrid = false;
+        else if (a == L"--tile-cloud-repair")
+            o.packedCloudRepair = false;
         else if (a == L"--no-checkerboard")
             o.checkerboard = false;
+        else if (a == L"--checker-phases")
+        {
+            const auto phases = next();
+            if (phases != L"2" && phases != L"4")
+                throw std::runtime_error("Checker phases must be 2 or 4");
+            o.checkerPhases = phases == L"4" ? 4 : 2;
+        }
         else if (a == L"--no-cloud-taa")
             o.cloudTaa = false;
         else if (a == L"--classic-fast")
@@ -373,6 +384,7 @@ void saveBenchmark(const cirrus::Options &options, const std::string &adapter,
          << "\", \"vsync\": " << (options.vsync ? "true" : "false") << ",\n";
     file << "  \"classic_fast_requested\": " << (options.classicFast ? "true" : "false") << ",\n";
     file << "  \"checkerboard\": " << (options.checkerboard ? "true" : "false")
+         << ", \"checker_phases_requested\": " << options.checkerPhases
          << ", \"cloud_buffer_divisor\": " << options.cloudDivisor << ", \"camera_path\": \""
          << options.cameraPath << "\",\n";
     file << "  \"formations\": \""

@@ -75,6 +75,8 @@ cbuffer Frame : register(b0)
     float4 TextureCloudMaps[TEXTURE_CLOUD_LAYER_COUNT];
     // xy: inverse periods of the type and coverage maps. zw: texels per metre.
     float4 TextureCloudRegions;
+    // xy: material-space XZ centre [m], z: reciprocal span [1/m], w: horizontal cell [m].
+    float4 LightDensityRegion;
 };
 
 Texture3D<float4> BaseNoise : register(t0);
@@ -410,6 +412,9 @@ void bendConvectiveTop(inout float3 material, inout float h, float convection)
     float capRatio = bend / (capHeight * capHeight);
     bend *= rsqrt(1 + capRatio * capRatio);
     material.xz -= shear * (strength * min(CloudLayer.y, 4600) * bend);
+    // The shoulder rotation has zero weight beyond this height. The cap still gets its shear.
+    if (h >= 0.98)
+        return;
 
     // 雲の肩を、風向に沿った鉛直面内で巻く。中心と半径を区画ごとに変える。
     // 変形量は区画の端より手前でゼロになるため、隣の区画へ滑らかにつながる。
@@ -557,17 +562,33 @@ struct CloudWindMargin
     float exposure;    // 外気と混ざる風下の肩 [0, 1]
 };
 
+// Lower bound after detail erosion for any possible filtered noise texel. A lighter,
+// displaced head cannot change either the coarse or the detailed max at this point.
+float minimumDetailedBody(CloudBodySample body, float convection)
+{
+    float detail = CloudShapeTuning.y;
+    if (CUMULUS_CLOUDS)
+    {
+        // Sum of the three lobe weights when all RGB noise channels are zero.
+        float removed = lerp(0.205, 0.273, convection) * body.profile * detail;
+        return cumulusDensity(body.shape - removed, body.threshold, 0.44 * detail, convection);
+    }
+    float maxErosion = (0.38 + 0.10) * (1 - 0.55 * body.density) * detail;
+    return remap01(body.density, maxErosion, 1);
+}
+
 void shapeDownwindCrown(inout BackgroundCloudSample result, inout float3 bodyPosition,
                         inout float4 column, float h, float2 downwind, float strength,
-                        float convection, out CloudWindMargin margin)
+                        out float3 headPosition, out float headH, out float4 parent,
+                        out CloudWindMargin margin)
 {
     // Zhao & Austin (2005), Fig. 4 の浅い積雲の鉛直断面。風上側の柱を親にして
     // 上部だけを運ぶ。局所的な雲の厚みで距離を制限し、雲底に続く本体を残す。
     float columnDepth = max(0.01, column.a - column.b);
     float reach = strength * min(0.34 * columnDepth * CloudLayer.y, 900.0 / CloudShapeTuning.x);
-    float3 headPosition = bodyPosition;
+    headPosition = bodyPosition;
     headPosition.xz -= downwind * reach;
-    float4 parent = cloudPlacement(headPosition.xz);
+    parent = cloudPlacement(headPosition.xz);
     float parentDepth = max(0.01, parent.a - parent.b);
     float level = (h - parent.b) / parentDepth;
     float slope = parent.a - column.a + 0.65 * (parent.r - column.r);
@@ -593,15 +614,15 @@ void shapeDownwindCrown(inout BackgroundCloudSample result, inout float3 bodyPos
         column = cloudPlacement(bodyPosition.xz);
     }
 
+    headH = h;
     [branch]
     if (result.headWeight > 0)
     {
         // 頭はまとまった体積として移す。同じ距離だけ平行移動したノイズで輪郭を保ち、
         // 高さ方向のみ中心へ寄せて読み、先端が細い筋にならないようにする。
         float center = parent.b + parentDepth * (shoulder + 0.16);
-        float headH = lerp(h, center, 0.20 * flank * (1 - smoothstep(0.84, 0.98, h)));
+        headH = lerp(h, center, 0.20 * flank * (1 - smoothstep(0.84, 0.98, h)));
         headPosition.y += (headH - h) * CloudLayer.y;
-        result.head = cloudBodyShape(headPosition, headH, parent, convection);
     }
 }
 
@@ -617,11 +638,17 @@ BackgroundCloudSample unmixedCloudShape(float3 p, float h, out CloudWindMargin m
         float4 column = cloudPlacement(material.xz);
         float2 wind = WeatherEffects.yz;
         float speed = length(wind);
+        float3 headPosition = 0;
+        float headH = 0;
+        float4 parent = 0;
         if (convection > 0 && h > 0.13 && speed > 0)
             shapeDownwindCrown(result, material, column, h, wind / max(speed, 0.0001),
-                               convection * saturate(speed / 15), convection, margin);
+                               convection * saturate(speed / 15), headPosition, headH, parent, margin);
 
         result.body = cloudBodyShape(material, h, column, convection);
+        [branch]
+        if (result.headWeight > 0 && result.headWeight > minimumDetailedBody(result.body, convection))
+            result.head = cloudBodyShape(headPosition, headH, parent, convection);
         result.density = max(result.body.density, result.head.density * result.headWeight);
     }
     return result;
@@ -652,7 +679,10 @@ float detailCumulusCloud(CloudBodySample background, float footprint, float base
 
 float detailCloudBody(CloudBodySample background, float footprint)
 {
-    if (background.density <= 0 || CloudShapeTuning.y <= 0)
+    // At full Classic density both erosion remaps return exactly one for the entire
+    // supported detail range (0..2). No 3D detail lookup is needed inside a solid lobe.
+    if (background.density <= 0 || CloudShapeTuning.y <= 0
+        || (!CUMULUS_CLOUDS && background.density >= 1))
         return background.density;
     footprint *= max(1, CloudShapeTuning.x);
     // 雲底に近いほど反転した別帯域を使う。移行中も縁に凹凸が残る。
@@ -744,7 +774,7 @@ BackgroundCloudSample backgroundCloudShape(float3 p, float h)
     return cloud;
 }
 
-BackgroundCloudSample sampleBackgroundCloud(float3 p, float h)
+BackgroundCloudSample sampleBackgroundCloud(float3 p, float h, bool useCameraWarp = true)
 {
     // 日照で発達する肩だけに、移流する小さな3D変位を与える。輪郭、雲影、
     // 近景と遠景が同じ場所を読むので、房の細かな凹凸も視点に固定されない。
@@ -764,7 +794,7 @@ BackgroundCloudSample sampleBackgroundCloud(float3 p, float h)
     }
 
     [branch]
-    if (NearCloudParams.y > 0)
+    if (useCameraWarp && NearCloudParams.y > 0)
     {
         float3 offset = p - CameraTime.xyz;
         float radius = NearCloudParams.w;
@@ -806,11 +836,25 @@ float cloudExtinction()
     return 0.006;
 }
 
+// The shared light field is only used with the sun above the horizon. Match the
+// procedural path's spherical exit, maximum march budget and Cumulus far handoff.
+float integratedLightReach(float3 p, float height)
+{
+    float top = FormationLayer.y;
+    float gap = max(0, top - height) * (2 * PLANET_RADIUS + top + height);
+    float projected = dot(p - planetCenter(), SunDirection.xyz);
+    float exit = gap / max(1, sqrt(projected * projected + gap) + projected);
+    float budget = 35 * (pow(1.65, RenderSize.w) - 1) / 0.65;
+    return min(exit, min(budget, CUMULUS_CLOUDS ? lerp(1250, 5000, Weather.x) : 20000));
+}
+
 #include "cloud_layers.hlsli"
 
 float cloudShadowRayLength()
 {
-    return min((FormationLayer.w - FormationLayer.z) / max(SunDirection.y, 0.02), 85000);
+    // cloudShellRoots clips the actual work to the spherical layers. The light-space
+    // origin must still reach high cirrus when the sun is grazing the horizon.
+    return (FormationLayer.w - FormationLayer.z) / max(SunDirection.y, 0.015);
 }
 
 float cloudShadow(float3 p)
@@ -821,7 +865,7 @@ float cloudShadow(float3 p)
     // 光線方向の距離を基準にする。雲より上の受光点には影が掛からない。
     // 受光点を太陽方向へたどってマップの基準平面に投影する。
     // receiver は ShadowCS と共通の深度で、太陽側の始点が 0、基準平面が 1。
-    float projectionDistance = (FormationLayer.z - p.y) / max(SunDirection.y, 0.02);
+    float projectionDistance = (FormationLayer.z - p.y) / SunDirection.y;
     float rayLength = cloudShadowRayLength();
     float receiver = 1 + projectionDistance / rayLength;
     if (receiver <= 0)
@@ -831,14 +875,46 @@ float cloudShadow(float3 p)
     projected -= CloudPerformance.xy;
     float2 uv = (projected - ShadowRegion.xy) / ShadowRegion.z + 0.5;
     float border = saturate(min(min(uv.x, uv.y), min(1 - uv.x, 1 - uv.y)) * 25);
+    if (border <= 0)
+        return 1;
+
     float texelSize = ShadowRegion.z / ShadowRegion.w;
-    // 雲から遠いほど太陽の見かけの大きさによる半影が広がる。m からテクセル数へ換算する。
-    float penumbra = max(FormationLayer.x - p.y, 0) * (0.0093 / SunDirection.y);
-    float mip = clamp(log2(1.5 + penumbra / texelSize), 0, 5);
-    float2 moments = CloudShadowMap.SampleLevel(LinearClamp, uv, mip);
-    // Rは雲層全体の透過率。Gを復号すると遮蔽深度より太陽側で1に近づく。
-    // 遮蔽物より地面側では R に近づく。範囲の端と地平線近くでは影を徐々に薄める。
-    float visibility = saturate(moments.x + moments.y * exp(-CLOUD_SHADOW_EXPONENT * receiver));
+    float2 moments = CloudShadowMap.SampleLevel(LinearClamp, uv, 0);
+    float opacity = 1 - moments.x;
+    // A clear centre texel can still lie in a penumbra. In that case estimate the
+    // footprint from the cloud base; a populated texel supplies its measured blocker.
+    float blocker = log(max(1, moments.y / max(opacity, 0.0001))) / CLOUD_SHADOW_EXPONENT;
+    float lightDistance = opacity > 0.015
+        ? max(0, (receiver - blocker) * rayLength)
+        : max(0, FormationLayer.x - p.y) / SunDirection.y;
+    float minorWidth = max(1, 0.0093 * lightDistance / texelSize);
+    float majorWidth = max(1, 0.0093 * lightDistance / (texelSize * SunDirection.y));
+    // A circular sun projects an ellipse on the horizontal map. Two mip-filtered
+    // taps approximate its long axis at low sun, retaining the cross-sun boundary.
+    [branch]
+    if (majorWidth > 1.20)
+    {
+        float mip = min(5, log2(max(minorWidth, majorWidth * 0.5)));
+        if (majorWidth > 1.8 * minorWidth)
+        {
+            float2 axis = SunDirection.xz * rsqrt(max(0.00001, dot(SunDirection.xz, SunDirection.xz)));
+            float2 offset = axis * min(majorWidth, 64) * (0.25 / ShadowRegion.w);
+            moments = 0.5 * (CloudShadowMap.SampleLevel(LinearClamp, uv + offset, mip)
+                           + CloudShadowMap.SampleLevel(LinearClamp, uv - offset, mip));
+        }
+        else
+            moments = CloudShadowMap.SampleLevel(LinearClamp, uv, min(5, log2(majorWidth)));
+    }
+    // Normalize the exponential ramp to the two measured endpoints. Below the map
+    // plane the full column is known exactly, including the light through thin clouds.
+    float visibility = moments.x;
+    if (receiver < 1)
+    {
+        float opacity = 1 - moments.x;
+        float endpoint = moments.y * exp(-CLOUD_SHADOW_EXPONENT);
+        float distanceWeight = moments.y * exp(-CLOUD_SHADOW_EXPONENT * receiver);
+        visibility += opacity * saturate((distanceWeight - endpoint) / max(opacity - endpoint, 1e-5));
+    }
     return lerp(1, visibility, border * smoothstep(0.015, 0.045, SunDirection.y));
 }
 

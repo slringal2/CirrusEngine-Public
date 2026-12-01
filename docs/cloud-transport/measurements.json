@@ -1,0 +1,1468 @@
+{
+  "baseline": "2386a8ace941cee93972e0f58b45207e4ae913ce",
+  "adapter": "NVIDIA GeForce RTX 5080",
+  "timed_frames": 112,
+  "warmup_resolved": 32,
+  "gpu_ms": {
+    "day": {
+      "control": {
+        "runs": [
+          {
+            "cloud_shadow": 1.256258,
+            "cloud_march": 48.251037,
+            "temporal": 5.850658,
+            "cloud_total": 55.357952999999995,
+            "frame": 55.748011,
+            "samples": 74,
+            "map_bakes": 28
+          },
+          {
+            "cloud_shadow": 1.217731,
+            "cloud_march": 48.027732,
+            "temporal": 5.864307,
+            "cloud_total": 55.10977,
+            "frame": 55.482055,
+            "samples": 74,
+            "map_bakes": 28
+          },
+          {
+            "cloud_shadow": 0.634336,
+            "cloud_march": 32.393299,
+            "temporal": 5.53778,
+            "cloud_total": 38.565415,
+            "frame": 38.944372,
+            "samples": 74,
+            "map_bakes": 28
+          }
+        ],
+        "median": {
+          "cloud_shadow": 1.217731,
+          "cloud_march": 48.027732,
+          "temporal": 5.850658,
+          "cloud_total": 55.10977,
+          "frame": 55.482055,
+          "samples": 74,
+          "map_bakes": 28
+        }
+      },
+      "final": {
+        "runs": [
+          {
+            "cloud_shadow": 0.819918,
+            "cloud_march": 20.881556,
+            "temporal": 7.175592,
+            "cloud_total": 28.877066,
+            "frame": 29.236179,
+            "samples": 74,
+            "map_bakes": 10
+          },
+          {
+            "cloud_shadow": 0.870438,
+            "cloud_march": 20.794287,
+            "temporal": 7.23695,
+            "cloud_total": 28.901675,
+            "frame": 29.256082,
+            "samples": 74,
+            "map_bakes": 10
+          },
+          {
+            "cloud_shadow": 0.544587,
+            "cloud_march": 15.675919,
+            "temporal": 6.336637,
+            "cloud_total": 22.557143,
+            "frame": 22.908122,
+            "samples": 74,
+            "map_bakes": 10
+          }
+        ],
+        "median": {
+          "cloud_shadow": 0.819918,
+          "cloud_march": 20.794287,
+          "temporal": 7.175592,
+          "cloud_total": 28.877066,
+          "frame": 29.236179,
+          "samples": 74,
+          "map_bakes": 10
+        }
+      }
+    },
+    "clock": {
+      "control": {
+        "runs": [
+          {
+            "cloud_shadow": 5.364125,
+            "cloud_march": 7.001701,
+            "temporal": 1.757739,
+            "cloud_total": 14.123565,
+            "frame": 15.324482,
+            "samples": 74,
+            "map_bakes": 112
+          },
+          {
+            "cloud_shadow": 4.378658,
+            "cloud_march": 6.015236,
+            "temporal": 1.586612,
+            "cloud_total": 11.980506,
+            "frame": 12.927292,
+            "samples": 74,
+            "map_bakes": 112
+          },
+          {
+            "cloud_shadow": 3.862304,
+            "cloud_march": 5.142919,
+            "temporal": 1.332613,
+            "cloud_total": 10.337836,
+            "frame": 11.037805,
+            "samples": 74,
+            "map_bakes": 112
+          }
+        ],
+        "median": {
+          "cloud_shadow": 4.378658,
+          "cloud_march": 6.015236,
+          "temporal": 1.586612,
+          "cloud_total": 11.980506,
+          "frame": 12.927292,
+          "samples": 74,
+          "map_bakes": 112
+        }
+      },
+      "final": {
+        "runs": [
+          {
+            "cloud_shadow": 0.715409,
+            "cloud_march": 2.361636,
+            "temporal": 2.568741,
+            "cloud_total": 5.645786,
+            "frame": 6.317761,
+            "samples": 74,
+            "map_bakes": 10
+          },
+          {
+            "cloud_shadow": 0.500161,
+            "cloud_march": 2.106336,
+            "temporal": 2.260787,
+            "cloud_total": 4.867284000000001,
+            "frame": 5.509227,
+            "samples": 74,
+            "map_bakes": 10
+          },
+          {
+            "cloud_shadow": 0.484278,
+            "cloud_march": 1.795357,
+            "temporal": 1.883366,
+            "cloud_total": 4.163001,
+            "frame": 4.7069160000000005,
+            "samples": 74,
+            "map_bakes": 10
+          }
+        ],
+        "median": {
+          "cloud_shadow": 0.500161,
+          "cloud_march": 2.106336,
+          "temporal": 2.260787,
+          "cloud_total": 4.867284000000001,
+          "frame": 5.509227,
+          "samples": 74,
+          "map_bakes": 10
+        }
+      }
+    },
+    "flight": {
+      "control": {
+        "runs": [
+          {
+            "cloud_shadow": 0.410166,
+            "cloud_march": 5.805491,
+            "temporal": 2.255858,
+            "cloud_total": 8.471515,
+            "frame": 9.277913,
+            "samples": 74,
+            "map_bakes": 28
+          },
+          {
+            "cloud_shadow": 0.230208,
+            "cloud_march": 4.331329,
+            "temporal": 1.340618,
+            "cloud_total": 5.9021550000000005,
+            "frame": 6.566828,
+            "samples": 74,
+            "map_bakes": 28
+          },
+          {
+            "cloud_shadow": 0.197238,
+            "cloud_march": 3.578528,
+            "temporal": 1.247302,
+            "cloud_total": 5.023067999999999,
+            "frame": 5.523296,
+            "samples": 74,
+            "map_bakes": 28
+          }
+        ],
+        "median": {
+          "cloud_shadow": 0.230208,
+          "cloud_march": 4.331329,
+          "temporal": 1.340618,
+          "cloud_total": 5.9021550000000005,
+          "frame": 6.566828,
+          "samples": 74,
+          "map_bakes": 28
+        }
+      },
+      "final": {
+        "runs": [
+          {
+            "cloud_shadow": 0.184245,
+            "cloud_march": 2.464147,
+            "temporal": 2.160888,
+            "cloud_total": 4.80928,
+            "frame": 5.672782,
+            "samples": 74,
+            "map_bakes": 10
+          },
+          {
+            "cloud_shadow": 0.133821,
+            "cloud_march": 1.492285,
+            "temporal": 1.340423,
+            "cloud_total": 2.966529,
+            "frame": 3.522413,
+            "samples": 74,
+            "map_bakes": 10
+          },
+          {
+            "cloud_shadow": 0.11115,
+            "cloud_march": 1.317862,
+            "temporal": 1.235468,
+            "cloud_total": 2.66448,
+            "frame": 3.261483,
+            "samples": 74,
+            "map_bakes": 10
+          }
+        ],
+        "median": {
+          "cloud_shadow": 0.133821,
+          "cloud_march": 1.492285,
+          "temporal": 1.340423,
+          "cloud_total": 2.966529,
+          "frame": 3.522413,
+          "samples": 74,
+          "map_bakes": 10
+        }
+      }
+    },
+    "pan": {
+      "control": {
+        "runs": [
+          {
+            "cloud_shadow": 0.355002,
+            "cloud_march": 4.367144,
+            "temporal": 0.827811,
+            "cloud_total": 5.549957,
+            "frame": 6.5289399999999995,
+            "samples": 74,
+            "map_bakes": 28
+          },
+          {
+            "cloud_shadow": 0.163171,
+            "cloud_march": 3.567747,
+            "temporal": 0.73745,
+            "cloud_total": 4.468368,
+            "frame": 4.992821999999999,
+            "samples": 74,
+            "map_bakes": 28
+          },
+          {
+            "cloud_shadow": 0.279755,
+            "cloud_march": 3.169763,
+            "temporal": 0.716534,
+            "cloud_total": 4.1660520000000005,
+            "frame": 4.772804,
+            "samples": 74,
+            "map_bakes": 28
+          }
+        ],
+        "median": {
+          "cloud_shadow": 0.279755,
+          "cloud_march": 3.567747,
+          "temporal": 0.73745,
+          "cloud_total": 4.468368,
+          "frame": 4.992821999999999,
+          "samples": 74,
+          "map_bakes": 28
+        }
+      },
+      "final": {
+        "runs": [
+          {
+            "cloud_shadow": 0.042657,
+            "cloud_march": 3.834202,
+            "temporal": 2.281697,
+            "cloud_total": 6.158556,
+            "frame": 6.913804,
+            "samples": 74,
+            "map_bakes": 10
+          },
+          {
+            "cloud_shadow": 0.04703,
+            "cloud_march": 2.860109,
+            "temporal": 1.724097,
+            "cloud_total": 4.631236,
+            "frame": 5.222431,
+            "samples": 74,
+            "map_bakes": 10
+          },
+          {
+            "cloud_shadow": 0.04572,
+            "cloud_march": 3.294778,
+            "temporal": 1.991726,
+            "cloud_total": 5.332224,
+            "frame": 5.842444,
+            "samples": 74,
+            "map_bakes": 10
+          }
+        ],
+        "median": {
+          "cloud_shadow": 0.04572,
+          "cloud_march": 3.294778,
+          "temporal": 1.991726,
+          "cloud_total": 5.332224,
+          "frame": 5.842444,
+          "samples": 74,
+          "map_bakes": 10
+        }
+      }
+    },
+    "dusk": {
+      "control": {
+        "runs": [
+          {
+            "cloud_shadow": 0.566057,
+            "cloud_march": 56.498664,
+            "temporal": 6.77615,
+            "cloud_total": 63.840871,
+            "frame": 64.221149,
+            "samples": 74,
+            "map_bakes": 28
+          },
+          {
+            "cloud_shadow": 0.460777,
+            "cloud_march": 50.475366,
+            "temporal": 6.450442,
+            "cloud_total": 57.386585000000004,
+            "frame": 57.739022,
+            "samples": 74,
+            "map_bakes": 28
+          },
+          {
+            "cloud_shadow": 0.352589,
+            "cloud_march": 38.239238,
+            "temporal": 6.144343,
+            "cloud_total": 44.73617,
+            "frame": 45.089819,
+            "samples": 74,
+            "map_bakes": 28
+          }
+        ],
+        "median": {
+          "cloud_shadow": 0.460777,
+          "cloud_march": 50.475366,
+          "temporal": 6.450442,
+          "cloud_total": 57.386585000000004,
+          "frame": 57.739022,
+          "samples": 74,
+          "map_bakes": 28
+        }
+      },
+      "final": {
+        "runs": [
+          {
+            "cloud_shadow": 0.386383,
+            "cloud_march": 28.015618,
+            "temporal": 8.60773,
+            "cloud_total": 37.009731,
+            "frame": 37.340699,
+            "samples": 74,
+            "map_bakes": 10
+          },
+          {
+            "cloud_shadow": 0.51299,
+            "cloud_march": 28.10531,
+            "temporal": 8.578516,
+            "cloud_total": 37.196816,
+            "frame": 37.547671,
+            "samples": 74,
+            "map_bakes": 10
+          },
+          {
+            "cloud_shadow": 0.347935,
+            "cloud_march": 21.521994,
+            "temporal": 7.788224,
+            "cloud_total": 29.658153,
+            "frame": 30.000821,
+            "samples": 74,
+            "map_bakes": 10
+          }
+        ],
+        "median": {
+          "cloud_shadow": 0.386383,
+          "cloud_march": 28.015618,
+          "temporal": 8.578516,
+          "cloud_total": 37.009731,
+          "frame": 37.340699,
+          "samples": 74,
+          "map_bakes": 10
+        }
+      }
+    }
+  },
+  "window": {
+    "control": {
+      "fps": [
+        27.146747,
+        28.388045,
+        27.760607
+      ],
+      "p95_frame_ms": [
+        48.6938,
+        44.6392,
+        45.3476
+      ],
+      "median_fps": 27.760607
+    },
+    "final": {
+      "fps": [
+        46.78084,
+        47.680598,
+        50.773386
+      ],
+      "p95_frame_ms": [
+        27.5899,
+        26.7569,
+        27.7706
+      ],
+      "median_fps": 47.680598
+    }
+  },
+  "quality": {
+    "units": {
+      "spatial_temporal": "8-bit display Y-prime, RGB PSNR uses 255 peak",
+      "shadow": "linear transmittance in [0,1]"
+    },
+    "spatial": {
+      "old_vs_old_full": {
+        "input_files": [
+          "old-ref/day.png",
+          "checker-old/day.png"
+        ],
+        "edge_anchor": "old-ref/day.png",
+        "mask": {
+          "upper_sky_xyxy_half_open": [
+            1,
+            1,
+            959,
+            324
+          ],
+          "edge_sobel_threshold_display_levels_per_pixel": 5.095460891723633,
+          "upper_sky_pixels": 309434,
+          "high_gradient_pixels": 30944
+        },
+        "metrics": {
+          "sky": {
+            "pixels": 309434,
+            "rgb_samples": 928302,
+            "luma_mae": 1.571179642831751,
+            "luma_p95": 6.7834,
+            "rgb_mae": 1.4983378254059563,
+            "rgb_mse": 15.632750979745815,
+            "rgb_psnr_db": 36.190449509744276,
+            "identical": false
+          },
+          "edge": {
+            "pixels": 30944,
+            "rgb_samples": 92832,
+            "luma_mae": 7.624923494053774,
+            "luma_p95": 24.404,
+            "rgb_mae": 7.149528179937953,
+            "rgb_mse": 124.23143958979662,
+            "rgb_psnr_db": 27.18848843026676,
+            "identical": false
+          },
+          "frame": {
+            "pixels": 518400,
+            "rgb_samples": 1555200,
+            "luma_mae": 1.1697780682870367,
+            "luma_p95": 4.9278,
+            "rgb_mae": 1.1170203189300412,
+            "rgb_mse": 10.417510288065843,
+            "rgb_psnr_db": 37.95316422840297,
+            "identical": false
+          }
+        }
+      },
+      "new_vs_new_full": {
+        "input_files": [
+          "direct-ref/day.png",
+          "checker-final/day.png"
+        ],
+        "edge_anchor": "direct-ref/day.png",
+        "mask": {
+          "upper_sky_xyxy_half_open": [
+            1,
+            1,
+            959,
+            324
+          ],
+          "edge_sobel_threshold_display_levels_per_pixel": 6.44651985168457,
+          "upper_sky_pixels": 309434,
+          "high_gradient_pixels": 30944
+        },
+        "metrics": {
+          "sky": {
+            "pixels": 309434,
+            "rgb_samples": 928302,
+            "luma_mae": 3.9961347065933284,
+            "luma_p95": 12.8424,
+            "rgb_mae": 3.823963537728024,
+            "rgb_mse": 36.388973631425976,
+            "rgb_psnr_db": 32.521105545945154,
+            "identical": false
+          },
+          "edge": {
+            "pixels": 30944,
+            "rgb_samples": 92832,
+            "luma_mae": 8.284046910548087,
+            "luma_p95": 23.757,
+            "rgb_mae": 7.777652102723199,
+            "rgb_mse": 128.07785031023784,
+            "rgb_psnr_db": 27.056063311996116,
+            "identical": false
+          },
+          "frame": {
+            "pixels": 518400,
+            "rgb_samples": 1555200,
+            "luma_mae": 2.8744029050925928,
+            "luma_p95": 10.996,
+            "rgb_mae": 2.7454783950617285,
+            "rgb_mse": 25.728301183127574,
+            "rgb_psnr_db": 34.0266924978973,
+            "identical": false
+          }
+        }
+      },
+      "no_grid_vs_new_full": {
+        "input_files": [
+          "direct-ref/day.png",
+          "no-grid/day.png"
+        ],
+        "edge_anchor": "direct-ref/day.png",
+        "mask": {
+          "upper_sky_xyxy_half_open": [
+            1,
+            1,
+            959,
+            324
+          ],
+          "edge_sobel_threshold_display_levels_per_pixel": 6.44651985168457,
+          "upper_sky_pixels": 309434,
+          "high_gradient_pixels": 30944
+        },
+        "metrics": {
+          "sky": {
+            "pixels": 309434,
+            "rgb_samples": 928302,
+            "luma_mae": 2.08021534866886,
+            "luma_p95": 8.0682,
+            "rgb_mae": 1.9846030709833653,
+            "rgb_mse": 17.974968275410372,
+            "rgb_psnr_db": 35.58412228312371,
+            "identical": false
+          },
+          "edge": {
+            "pixels": 30944,
+            "rgb_samples": 92832,
+            "luma_mae": 7.707775213288521,
+            "luma_p95": 23.5352,
+            "rgb_mae": 7.225611857980007,
+            "rgb_mse": 119.56476215098242,
+            "rgb_psnr_db": 27.354771566192156,
+            "identical": false
+          },
+          "frame": {
+            "pixels": 518400,
+            "rgb_samples": 1555200,
+            "luma_mae": 1.615885804398148,
+            "luma_p95": 6.8464,
+            "rgb_mae": 1.5387590020576132,
+            "rgb_mse": 13.272091049382716,
+            "rgb_psnr_db": 36.90141008488371,
+            "identical": false
+          }
+        }
+      },
+      "grid_on_vs_grid_off": {
+        "input_files": [
+          "no-grid/day.png",
+          "checker-final/day.png"
+        ],
+        "edge_anchor": "direct-ref/day.png",
+        "mask": {
+          "upper_sky_xyxy_half_open": [
+            1,
+            1,
+            959,
+            324
+          ],
+          "edge_sobel_threshold_display_levels_per_pixel": 6.44651985168457,
+          "upper_sky_pixels": 309434,
+          "high_gradient_pixels": 30944
+        },
+        "metrics": {
+          "sky": {
+            "pixels": 309434,
+            "rgb_samples": 928302,
+            "luma_mae": 2.942186789428441,
+            "luma_p95": 10.643,
+            "rgb_mae": 2.817998883983876,
+            "rgb_mse": 23.159183110668728,
+            "rgb_psnr_db": 34.48357124326575,
+            "identical": false
+          },
+          "edge": {
+            "pixels": 30944,
+            "rgb_samples": 92832,
+            "luma_mae": 2.7069478347983456,
+            "luma_p95": 11.349,
+            "rgb_mae": 2.555702774905205,
+            "rgb_mse": 25.9619204584626,
+            "rgb_psnr_db": 33.98743545864993,
+            "identical": false
+          },
+          "frame": {
+            "pixels": 518400,
+            "rgb_samples": 1555200,
+            "luma_mae": 1.9657839980709877,
+            "luma_p95": 9.0682,
+            "rgb_mae": 1.8803189300411522,
+            "rgb_mse": 15.69750385802469,
+            "rgb_psnr_db": 36.17249762399596,
+            "identical": false
+          }
+        }
+      },
+      "full_reference_drift": {
+        "input_files": [
+          "old-ref/day.png",
+          "direct-ref/day.png"
+        ],
+        "edge_anchor": "direct-ref/day.png",
+        "mask": {
+          "upper_sky_xyxy_half_open": [
+            1,
+            1,
+            959,
+            324
+          ],
+          "edge_sobel_threshold_display_levels_per_pixel": 6.44651985168457,
+          "upper_sky_pixels": 309434,
+          "high_gradient_pixels": 30944
+        },
+        "metrics": {
+          "sky": {
+            "pixels": 309434,
+            "rgb_samples": 928302,
+            "luma_mae": 17.904215808863928,
+            "luma_p95": 55.6178,
+            "rgb_mae": 17.517460912504767,
+            "rgb_mse": 694.1394309179556,
+            "rgb_psnr_db": 19.71633645461821,
+            "identical": false
+          },
+          "edge": {
+            "pixels": 30944,
+            "rgb_samples": 92832,
+            "luma_mae": 6.163923002843847,
+            "luma_p95": 29.5748,
+            "rgb_mae": 6.057986470182696,
+            "rgb_mse": 130.32418778007585,
+            "rgb_psnr_db": 26.980553339155474,
+            "identical": false
+          },
+          "frame": {
+            "pixels": 518400,
+            "rgb_samples": 1555200,
+            "luma_mae": 14.892636999228397,
+            "luma_p95": 52.639,
+            "rgb_mae": 14.430498971193416,
+            "rgb_mse": 516.979475308642,
+            "rgb_psnr_db": 20.9960705943188,
+            "identical": false
+          }
+        }
+      }
+    },
+    "settings": {
+      "old-ref": {
+        "width": 960,
+        "height": 540,
+        "quality": "High",
+        "weather": "Partly cloudy",
+        "simulation_seconds": 0.8,
+        "frames": 48,
+        "sun_elevation": 28.0,
+        "sun_azimuth": -26.0,
+        "cloud_style": "classic",
+        "wind_offset_m": [
+          10.4,
+          4.8
+        ],
+        "camera_position_m": [
+          0.0,
+          330.0,
+          -1600.0
+        ],
+        "phase_count": 1,
+        "checkerboard": false,
+        "logical_size": [
+          960,
+          540
+        ],
+        "lighting_reuse": false,
+        "light_density_grid_active": null,
+        "grid_disabled_by_argument": false,
+        "sha256": "ec0e4cfbbb011ba9a0818032efba09056cf76b5fa233d80af02329f2dee7828d",
+        "full_lighting_requested": true
+      },
+      "checker-old": {
+        "width": 960,
+        "height": 540,
+        "quality": "High",
+        "weather": "Partly cloudy",
+        "simulation_seconds": 0.8,
+        "frames": 48,
+        "sun_elevation": 28.0,
+        "sun_azimuth": -26.0,
+        "cloud_style": "classic",
+        "wind_offset_m": [
+          10.4,
+          4.8
+        ],
+        "camera_position_m": [
+          0.0,
+          330.0,
+          -1600.0
+        ],
+        "phase_count": 2,
+        "checkerboard": true,
+        "logical_size": [
+          480,
+          270
+        ],
+        "lighting_reuse": true,
+        "light_density_grid_active": null,
+        "grid_disabled_by_argument": false,
+        "sha256": "d281bf71e0f051c64f037b0db7d3f02e25f095c8c2fa383d1578087c9c98865d",
+        "full_lighting_requested": false
+      },
+      "direct-ref": {
+        "width": 960,
+        "height": 540,
+        "quality": "High",
+        "weather": "Partly cloudy",
+        "simulation_seconds": 0.8,
+        "frames": 48,
+        "sun_elevation": 28.0,
+        "sun_azimuth": -26.0,
+        "cloud_style": "classic",
+        "wind_offset_m": [
+          10.4,
+          4.8
+        ],
+        "camera_position_m": [
+          0.0,
+          330.0,
+          -1600.0
+        ],
+        "phase_count": 1,
+        "checkerboard": false,
+        "logical_size": [
+          960,
+          540
+        ],
+        "lighting_reuse": false,
+        "light_density_grid_active": false,
+        "grid_disabled_by_argument": false,
+        "sha256": "caa05da3761f3418cc83f0b0bd8cece6ef04cf9c5f80679202972fa5a672f6a5",
+        "full_lighting_requested": true
+      },
+      "checker-final": {
+        "width": 960,
+        "height": 540,
+        "quality": "High",
+        "weather": "Partly cloudy",
+        "simulation_seconds": 0.8,
+        "frames": 48,
+        "sun_elevation": 28.0,
+        "sun_azimuth": -26.0,
+        "cloud_style": "classic",
+        "wind_offset_m": [
+          10.4,
+          4.8
+        ],
+        "camera_position_m": [
+          0.0,
+          330.0,
+          -1600.0
+        ],
+        "phase_count": 4,
+        "checkerboard": true,
+        "logical_size": [
+          480,
+          270
+        ],
+        "lighting_reuse": true,
+        "light_density_grid_active": true,
+        "grid_disabled_by_argument": false,
+        "sha256": "394a0d939f2b451403afce38705a8530d6e41d3a0621faaa8f099ffa83e15f42",
+        "full_lighting_requested": false
+      },
+      "no-grid": {
+        "width": 960,
+        "height": 540,
+        "quality": "High",
+        "weather": "Partly cloudy",
+        "simulation_seconds": 0.8,
+        "frames": 48,
+        "sun_elevation": 28.0,
+        "sun_azimuth": -26.0,
+        "cloud_style": "classic",
+        "wind_offset_m": [
+          10.4,
+          4.8
+        ],
+        "camera_position_m": [
+          0.0,
+          330.0,
+          -1600.0
+        ],
+        "phase_count": 4,
+        "checkerboard": true,
+        "logical_size": [
+          480,
+          270
+        ],
+        "lighting_reuse": true,
+        "light_density_grid_active": false,
+        "grid_disabled_by_argument": true,
+        "sha256": "050d1ee3a1c3396e0093bf1b61ed4a28ccf15c2c2227def801048423a7ed2f41",
+        "full_lighting_requested": false
+      }
+    },
+    "temporal": {
+      "upper_sky_xyxy_half_open": [
+        1,
+        1,
+        959,
+        324
+      ],
+      "edge_sobel_threshold_display_levels_per_pixel": 4.763556957244873,
+      "upper_sky_pixels": 309434,
+      "high_gradient_pixels": 30944,
+      "frame_ids_inclusive": [
+        16,
+        47
+      ],
+      "adjacent_pairs": 31,
+      "edge_anchor": "average of both frame-16 display lumas, fixed for both sequences",
+      "native": {
+        "sidecars": [
+          "000047.json",
+          "000047.json"
+        ],
+        "matching": "matched available scene fields",
+        "matched_fields": [
+          "width",
+          "height",
+          "frames",
+          "weather",
+          "simulation_seconds",
+          "sun_elevation",
+          "sun_azimuth",
+          "solar_hour",
+          "camera_position_m",
+          "wind_offset_m",
+          "cloud_style",
+          "weather_state",
+          "cloud_settings",
+          "texture_view",
+          "formations",
+          "texture_cloud_layers",
+          "quality",
+          "classic_fast"
+        ],
+        "camera_position_m": [
+          0.0,
+          330.0,
+          -1600.0
+        ],
+        "settings": [
+          {
+            "width": 960,
+            "height": 540,
+            "frames": 48,
+            "quality": "High",
+            "classic_fast": false,
+            "adapter": "NVIDIA GeForce RTX 5080",
+            "cloud_anti_aliasing": {
+              "enabled": true,
+              "history_available": true,
+              "sample_phase": 7
+            },
+            "cloud_reconstruction": {
+              "enabled": true,
+              "active": true,
+              "full_refresh": false,
+              "logical_size": [
+                480,
+                270
+              ],
+              "raw_allocation": [
+                240,
+                270
+              ],
+              "phases": 2,
+              "parity": 1,
+              "traced_pixels": 66786,
+              "history_pixels": 47472,
+              "repair_pixels": 1986,
+              "analytical_clear_pixels": 15342,
+              "checker_frames": 47,
+              "full_refresh_frames": 1
+            },
+            "cloud_optimization": {
+              "lighting_reuse": true,
+              "stable_sampling": false,
+              "sun_ray_max_steps": 12,
+              "occlusion_cache_active": false,
+              "occlusion_cache_updates": 0,
+              "shadow_updates": 12,
+              "atmosphere_updates": 1,
+              "shadow_age_seconds": 0.05
+            }
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "frames": 48,
+            "quality": "High",
+            "classic_fast": false,
+            "adapter": "NVIDIA GeForce RTX 5080",
+            "cloud_anti_aliasing": {
+              "enabled": true,
+              "history_available": true,
+              "sample_phase": 3
+            },
+            "cloud_reconstruction": {
+              "enabled": true,
+              "active": true,
+              "repair_mode": "packed",
+              "full_refresh": false,
+              "logical_size": [
+                480,
+                270
+              ],
+              "raw_allocation": [
+                240,
+                135
+              ],
+              "phases": 4,
+              "phases_requested": 0,
+              "parity": 3,
+              "traced_pixels": 41076,
+              "history_pixels": 65578,
+              "repair_pixels": 8676,
+              "analytical_clear_pixels": 22946,
+              "checker_frames": 47,
+              "full_refresh_frames": 1
+            },
+            "cloud_optimization": {
+              "lighting_reuse": true,
+              "stable_sampling": false,
+              "sun_ray_max_steps": 11,
+              "occlusion_cache_active": false,
+              "occlusion_cache_updates": 0,
+              "light_density_grid_active": true,
+              "light_density_grid_updates": 1,
+              "integrated_light_updates": 1,
+              "shadow_updates": 4,
+              "atmosphere_updates": 1,
+              "shadow_age_seconds": 0.183333
+            }
+          }
+        ],
+        "timeline_sha256_lf": "081d7564d92c7aca8da5c025f7bdf8ea056305977c72f57cfefda015a538d2c0"
+      },
+      "old": {
+        "sky": {
+          "sample_count": 9592454,
+          "mae": 0.4867680404409549,
+          "p95": 1.0,
+          "pair_mean_luma": [
+            0.4460875075137186,
+            0.46571274714478694,
+            0.4572154727664058,
+            0.430652088005843,
+            0.443854109761694,
+            0.4873247089847916,
+            0.4920059709017109,
+            0.5026476941771105,
+            0.497898600024561,
+            0.4687364808004291,
+            0.46656235190703027,
+            0.5057895596476147,
+            0.5139346600567488,
+            0.5563130554496274,
+            0.5679476954697932,
+            0.46243696167841924,
+            0.446435448593238,
+            0.4590552085420477,
+            0.47275494418842146,
+            0.44148225405094466,
+            0.43267833399044714,
+            0.48743364142272666,
+            0.4980861993187562,
+            0.5081273189113026,
+            0.5030340428007265,
+            0.4654596579561393,
+            0.4655017586949075,
+            0.5127282548136274,
+            0.4978736945519885,
+            0.5606840153312176,
+            0.5733548162128274
+          ]
+        },
+        "edge": {
+          "sample_count": 959264,
+          "mae": 1.1410860101077491,
+          "p95": 4.2808,
+          "pair_mean_luma": [
+            0.8747613430713547,
+            1.0257017838676319,
+            0.9429201848500517,
+            0.8106703593588418,
+            0.8853299573422957,
+            1.1607580403309203,
+            1.145871761892451,
+            1.2742414490692866,
+            1.1971305713547054,
+            1.0338244053774561,
+            1.0343925995346432,
+            1.2950304097724923,
+            1.240438824974147,
+            1.581737784384695,
+            1.6400068963288523,
+            0.9971409578593587,
+            0.8964720656670113,
+            0.9805481256463289,
+            1.0627083376421924,
+            0.8446972207859359,
+            0.7872824586349535,
+            1.1400907445708377,
+            1.2376360586866597,
+            1.3020644777662875,
+            1.2376533285935885,
+            0.9964601732161323,
+            0.9680866403826267,
+            1.3176642063081696,
+            1.1691473112719752,
+            1.585748461737332,
+            1.7074493730610134
+          ]
+        }
+      },
+      "new": {
+        "sky": {
+          "sample_count": 9592454,
+          "mae": 0.4821736836475839,
+          "p95": 1.0,
+          "pair_mean_luma": [
+            0.4829068576820905,
+            0.4774306307645572,
+            0.4791813284900819,
+            0.4829067303528378,
+            0.47160387998733166,
+            0.47720183819489775,
+            0.46631188815708685,
+            0.5278997783049051,
+            0.4809779487709819,
+            0.4724245189604245,
+            0.4778985050123774,
+            0.6006647168701564,
+            0.5225405714950523,
+            0.5141885293794477,
+            0.5148544852860384,
+            0.4726534957373786,
+            0.4561483586160538,
+            0.46229589767123197,
+            0.4624826631850411,
+            0.48343043363043486,
+            0.46950045114628647,
+            0.4683080456575554,
+            0.46798970701345033,
+            0.45722162593638704,
+            0.44182081089990116,
+            0.4501943755372713,
+            0.45284301466548604,
+            0.5126563797126366,
+            0.48397752283200945,
+            0.48163016604510167,
+            0.4752390370806053
+          ]
+        },
+        "edge": {
+          "sample_count": 959264,
+          "mae": 1.004783292607666,
+          "p95": 3.2808,
+          "pair_mean_luma": [
+            0.9970710186142709,
+            0.9756845333505687,
+            0.9408362913650467,
+            1.0467973565149948,
+            0.946575135729059,
+            0.9586073681489142,
+            0.873976848500517,
+            1.3843320773009307,
+            0.9714501874353672,
+            0.9025060108583248,
+            0.9448888249741468,
+            1.866635987590486,
+            1.2528745863495347,
+            1.1797187241468459,
+            1.1422782898138575,
+            0.9214440408479835,
+            0.818844370475698,
+            0.9160840809203723,
+            0.8954032057911064,
+            1.0774854382109618,
+            0.9633023591003103,
+            0.916285987590486,
+            0.9074711155635987,
+            0.8399849470010342,
+            0.7348163585832471,
+            0.8022686982936919,
+            0.8394065667011374,
+            1.252785476990693,
+            1.0179616274560497,
+            0.9595330726473631,
+            0.9009714839710444
+          ]
+        }
+      }
+    },
+    "shadow": {
+      "units": "linear shadow-map transmittance in [0,1], quantized to 8 bit and displayed bilinearly",
+      "roi_xywh": [
+        420,
+        0,
+        1080,
+        1080
+      ],
+      "pixels": 1166400,
+      "edge_mask": {
+        "method": "top decile of reference central-difference gradient magnitude; interior pixels only",
+        "threshold": 0.031616697052151185,
+        "pixels": 116215
+      },
+      "captures": {
+        "reference": {
+          "file": "shadow-truth/map.png",
+          "sha256": "6ec90543b3c78ea6449256063feecadb131ec8a66f1c0f47dbc4fc965f3531d4",
+          "encoded_mean_transmittance": 0.06064950980392158,
+          "shader_map_mean_transmittance": 0.061382,
+          "last_shadow_age_s": 0.0
+        },
+        "before": {
+          "file": "shadow-before/map.png",
+          "sha256": "5e7bf99adfa849c973857cf558ae4f67b1da047caf52391601770b764adc61e4",
+          "encoded_mean_transmittance": 0.06541499569649532,
+          "shader_map_mean_transmittance": 0.065816,
+          "last_shadow_age_s": 0.0
+        },
+        "after": {
+          "file": "shadow-final/map.png",
+          "sha256": "4d3538974f5db2f6e9f6d7233fb7aca70fb74fc8129b11c20c0558f339bf8e5a",
+          "encoded_mean_transmittance": 0.06195262110331101,
+          "shader_map_mean_transmittance": 0.062478,
+          "last_shadow_age_s": 0.0
+        }
+      },
+      "conditions": {
+        "width": 1920,
+        "height": 1080,
+        "quality": "High",
+        "weather": "Partly cloudy",
+        "cloud_style": "classic",
+        "sun_elevation": 20.0,
+        "sun_azimuth": -26.0,
+        "camera_position_m": [
+          0.0,
+          1700.0,
+          -6500.0
+        ],
+        "frames": 1,
+        "simulation_seconds": 0.016667,
+        "weather_state": {
+          "coverage": 0.28,
+          "density": 1.12,
+          "base_m": 2100.0,
+          "thickness_m": 3000.0,
+          "rain": 0.0,
+          "transition_progress": 1.0
+        },
+        "cloud_settings": {
+          "coverage": 0.28,
+          "density": 1.12,
+          "base_m": 2100.0,
+          "thickness_m": 3000.0,
+          "type": 0.95,
+          "horizontal_size": 1.0,
+          "edge_detail": 1.0,
+          "overridden": false
+        },
+        "wind_offset_m": [
+          0.216667,
+          0.1
+        ],
+        "texture_cloud_layers": {
+          "enabled": true,
+          "mask_source": "png",
+          "solo": null,
+          "region_maps": {
+            "type": {
+              "size": [
+                256,
+                256
+              ],
+              "period_m": 58200.0,
+              "applied": true
+            },
+            "coverage": {
+              "size": [
+                256,
+                256
+              ],
+              "period_m": 49100.0,
+              "applied": true
+            }
+          },
+          "layers": [
+            {
+              "id": "veil",
+              "name": "THIN VEIL",
+              "altitude_m": 10500.0,
+              "amount": 0.93,
+              "active": true
+            },
+            {
+              "id": "cirrus",
+              "name": "CIRRUS STREAKS",
+              "altitude_m": 8300.0,
+              "amount": 1.1,
+              "active": true
+            },
+            {
+              "id": "scales",
+              "name": "SCALE CLOUDS",
+              "altitude_m": 5450.0,
+              "amount": 1.25,
+              "active": true
+            }
+          ]
+        },
+        "formations": {
+          "mode": "none",
+          "count": 0,
+          "strength": 1.0,
+          "scale": 1.0,
+          "speed": 1.0,
+          "phase_seconds": 0.016667,
+          "base_m": 2100.0,
+          "top_m": 5530.0,
+          "regions": []
+        }
+      },
+      "errors": {
+        "before": {
+          "whole_map": {
+            "bias": 0.004765485892573765,
+            "mae": 0.010848476290378975,
+            "rmse": 0.044433889023803616,
+            "p95_abs": 0.06666666666666665
+          },
+          "reference_edges": {
+            "bias": 0.037055120116282106,
+            "mae": 0.08727029769873788,
+            "rmse": 0.13277218931252846,
+            "p95_abs": 0.2941176470588236
+          }
+        },
+        "after": {
+          "whole_map": {
+            "bias": 0.0013031112993894403,
+            "mae": 0.004678457597030582,
+            "rmse": 0.019956072558768183,
+            "p95_abs": 0.027450980392156876
+          },
+          "reference_edges": {
+            "bias": 0.010174515962216751,
+            "mae": 0.03831060247529722,
+            "rmse": 0.060261577941399413,
+            "p95_abs": 0.12941176470588234
+          }
+        }
+      }
+    }
+  },
+  "shadow_error": {
+    "before": {
+      "whole_map": {
+        "bias": 0.004765485892573765,
+        "mae": 0.010848476290378975,
+        "rmse": 0.044433889023803616,
+        "p95_abs": 0.06666666666666665
+      },
+      "reference_edges": {
+        "bias": 0.037055120116282106,
+        "mae": 0.08727029769873788,
+        "rmse": 0.13277218931252846,
+        "p95_abs": 0.2941176470588236
+      }
+    },
+    "after": {
+      "whole_map": {
+        "bias": 0.0013031112993894403,
+        "mae": 0.004678457597030582,
+        "rmse": 0.019956072558768183,
+        "p95_abs": 0.027450980392156876
+      },
+      "reference_edges": {
+        "bias": 0.010174515962216751,
+        "mae": 0.03831060247529722,
+        "rmse": 0.060261577941399413,
+        "p95_abs": 0.12941176470588234
+      }
+    }
+  },
+  "repair_check": {
+    "packed": {
+      "sha256": "b2ad453b302f165c695daae76f09d62c78dd22e84cba04e90d8ddfd74c63417d",
+      "mode": "packed"
+    },
+    "tile": {
+      "sha256": "b2ad453b302f165c695daae76f09d62c78dd22e84cba04e90d8ddfd74c63417d",
+      "mode": "tile"
+    }
+  },
+  "captures": {
+    "near_cloud": {
+      "width": 1920,
+      "height": 1080,
+      "frames": 112,
+      "camera_position_m": [
+        -5600.0,
+        6500.0,
+        6500.0
+      ],
+      "near_cloud_voxels": {
+        "active": true,
+        "grid": [
+          80,
+          44,
+          32
+        ],
+        "view_depth_m": 160.0,
+        "updates": 112,
+        "transmittance": {
+          "min": 0.205933,
+          "max": 0.36499,
+          "mean": 0.296357
+        }
+      },
+      "nonfinite_samples": 0
+    },
+    "night": {
+      "width": 1920,
+      "height": 1080,
+      "frames": 112,
+      "camera_position_m": [
+        0.0,
+        330.0,
+        -1600.0
+      ],
+      "near_cloud_voxels": {
+        "active": false,
+        "grid": [
+          80,
+          44,
+          32
+        ],
+        "view_depth_m": 0.0,
+        "updates": 0,
+        "transmittance": null
+      },
+      "nonfinite_samples": 0
+    },
+    "layers": {
+      "width": 1920,
+      "height": 1080,
+      "frames": 112,
+      "camera_position_m": [
+        0.0,
+        330.0,
+        -1600.0
+      ],
+      "near_cloud_voxels": {
+        "active": false,
+        "grid": [
+          80,
+          44,
+          32
+        ],
+        "view_depth_m": 0.0,
+        "updates": 0,
+        "transmittance": null
+      },
+      "nonfinite_samples": 0
+    },
+    "storm": {
+      "width": 1920,
+      "height": 1080,
+      "frames": 112,
+      "camera_position_m": [
+        5000.0,
+        6500.0,
+        7000.0
+      ],
+      "near_cloud_voxels": {
+        "active": true,
+        "grid": [
+          80,
+          44,
+          32
+        ],
+        "view_depth_m": 160.0,
+        "updates": 112,
+        "transmittance": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0
+        }
+      },
+      "nonfinite_samples": 0
+    }
+  },
+  "image_conditions": {
+    "window_fps": "1920x1080, high, classic, partly, camera clouds, no UI, no vsync, fixed dt 1/60, 120 warm-up frames, 5 seconds per repeat",
+    "gpu_times": "112 frames, first 32 resolved queries excluded, 74 samples, median of three run means. Combined cloud is cloud_shadow + cloud_march + temporal GPU timestamp buckets.",
+    "quality_comparison": "See quality.md. Final display values are in 8-bit levels. Shadow transmittance is linear in [0,1]."
+  }
+}

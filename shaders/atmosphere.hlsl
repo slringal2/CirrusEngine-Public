@@ -72,10 +72,10 @@ void SkyCS(uint3 id : SV_DispatchThreadID)
     Output0[id.xy] = float4(color, 1);
 }
 
-groupshared float4 SkySum[64];
+groupshared float4 SkySum[128];
 
 // Bauer (2019), slide 36. 放物面に空を投影した方向で散乱を評価し、1色へ並列縮約する。
-[numthreads(8, 8, 1)]
+[numthreads(8, 8, 2)]
 void SkyAmbientCS(uint3 id : SV_GroupThreadID, uint index : SV_GroupIndex)
 {
     // 円の中の2D座標を上半球の方向に戻す。円周が地平線に対応する。
@@ -86,12 +86,22 @@ void SkyAmbientCS(uint3 id : SV_GroupThreadID, uint index : SV_GroupIndex)
     {
         float denominator = 1 + radiusSquared;
         float3 ray = float3(2 * disk.x, 1 - radiusSquared, 2 * disk.y) / denominator;
-        float t = sphereIntersection(CameraTime.xyz, ray, PLANET_RADIUS + ATMOSPHERE_HEIGHT).y;
-        AtmosphereResult a = integrateAtmosphere(CameraTime.xyz, ray, max(t, 0), 24);
+        // Ground and cloud receive different skies at dusk. Evaluate the second
+        // hemisphere near the middle of the cloud layer, above the low aerosol haze.
+        float3 origin = CameraTime.xyz;
+        if (id.z == 1)
+        {
+            float height = CloudLayer.x + 0.5 * CloudLayer.y;
+            float3 up = normalize(origin - planetCenter());
+            origin += up * (height - altitude(origin));
+        }
+        float t = sphereIntersection(origin, ray, PLANET_RADIUS + ATMOSPHERE_HEIGHT).y;
+        AtmosphereResult a = integrateAtmosphere(origin, ray, max(t, 0), 24);
         // 同じ円盤面積でも方向ごとの立体角が異なるため分母の二乗で補正する。
         // 太陽側をやや強く採り、RGB の重み付き合計と重みの合計を別々に保存する。
         float sunWeight = lerp(0.65, 1.35, saturate(dot(ray, SunDirection.xyz)));
-        float weight = sunWeight / (denominator * denominator);
+        // Cosine-weighted irradiance represents the upper sky illuminating cloud tops.
+        float weight = (id.z == 0 ? sunWeight : ray.y) / (denominator * denominator);
         sampleValue = float4(a.scattering * weight, weight);
     }
     SkySum[index] = sampleValue;
@@ -101,12 +111,12 @@ void SkyAmbientCS(uint3 id : SV_GroupThreadID, uint index : SV_GroupIndex)
     [unroll]
     for (uint stride = 32; stride != 0; stride >>= 1)
     {
-        if (index < stride)
+        if ((index & 63u) < stride)
             SkySum[index] += SkySum[index + stride];
         GroupMemoryBarrierWithGroupSync();
     }
-    if (index == 0)
-        Output0[uint2(0, 0)] = float4(SkySum[0].rgb / SkySum[0].a, 1);
+    if ((index & 63u) == 0)
+        Output0[uint2(id.z, 0)] = float4(SkySum[index].rgb / SkySum[index].a, 1);
 }
 
 // 雲がない画素の遠方距離を混ぜないように、雲の代表距離を不透明度で重み付けする。
@@ -173,7 +183,9 @@ void AerialCS(uint3 id : SV_DispatchThreadID)
         cloudAir = integrateAtmosphere(CameraTime.xyz, ray, min(cloudDistance, 100000), 16);
 
     // 地形は地形まで、雲は雲までの空気を通る。空の大気散乱は SkyCS で計算済み。
-    Output0[id.xy] = float4(background.scattering, 1);
+    // Reuse the receiver distance in the full-resolution bilateral resolve. Normalized
+    // half precision includes the sky sentinel and remains well inside its depth tolerance.
+    Output0[id.xy] = float4(background.scattering, scene / Atmosphere.z);
     Output1[id.xy] = float4(background.transmittance, 1);
 
     // 地表霧の積分中に雲までの値も控え、雲の奥の霧は背景のみに使う。

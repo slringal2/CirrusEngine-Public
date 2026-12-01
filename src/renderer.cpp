@@ -1,5 +1,7 @@
 #include "renderer.hpp"
+#include "shader_cache.hpp"
 #include <d3dcompiler.h>
+#include <d3d11shader.h>
 #include <d3d11sdklayers.h>
 #include <DirectXPackedVector.h>
 #include <wincodec.h>
@@ -9,6 +11,7 @@
 #include <cstddef>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -26,6 +29,8 @@ constexpr std::array<int, 4> samples{160, 224, 384, 640};
 constexpr std::array<int, 4> lightSamples{6, 8, 12, 16};
 constexpr std::array<int, 4> shadowSizes{256, 512, 768, 1536};
 constexpr int cloudOcclusionXZ = 128, cloudOcclusionY = 24;
+constexpr int lightDensityXZ = 192, lightDensityY = 48;
+constexpr int integratedLightXZ = 128, integratedLightY = 32;
 constexpr float flightStartHeight = 32.0f;
 // 視錐台内のセルに照明を共有し、奥行き方向に散乱光と透過率を積み上げる。
 constexpr int nearCloudWidth = 80, nearCloudHeight = 44, nearCloudSlices = 32;
@@ -210,23 +215,6 @@ float terrainHeight(float x, float z)
     return hills + distant * (ridge * 2200 + fbm(x * 0.00022f, z * 0.00022f) * 450);
 }
 
-ComPtr<ID3DBlob> compile(const std::filesystem::path &path, const char *entry, const char *profile,
-                        const D3D_SHADER_MACRO *defines = nullptr)
-{
-    ComPtr<ID3DBlob> shader, errors;
-    HRESULT hr =
-        D3DCompileFromFile(path.c_str(), defines, D3D_COMPILE_STANDARD_FILE_INCLUDE, entry, profile,
-                           D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3
-                               | D3DCOMPILE_WARNINGS_ARE_ERRORS,
-                           0, &shader, &errors);
-    if (FAILED(hr))
-        throw std::runtime_error(
-            path.filename().string() + " / " + entry + ": "
-            + (errors ? std::string(static_cast<char *>(errors->GetBufferPointer()),
-                                    errors->GetBufferSize())
-                      : "HLSL compilation failed"));
-    return shader;
-}
 }
 
 void require(HRESULT hr, const char *operation)
@@ -263,8 +251,8 @@ Renderer::Renderer(HWND window, const Options &options)
 {
     createDevice(window);
     shaders_ = compileShaders();
-    log(shaders_.cloudOcclusionCS ? "Compiled rendering shaders, including voxels and Classic Fast."
-                                  : "Compiled rendering shaders, including near cloud voxels.");
+    log(shaders_.cloudOcclusionCS ? "Loaded rendering shaders, including voxels and Classic Fast."
+                                  : "Loaded rendering shaders, including near cloud voxels.");
     if (options_.checkShaders)
         return;
     if (options_.formationFile.empty())
@@ -390,7 +378,7 @@ ShaderSet Renderer::compileShaders()
     };
     auto vs = [&](const wchar_t *file, const char *entry, ComPtr<ID3D11VertexShader> &result)
     {
-        auto code = compile(path(file), entry, "vs_5_0");
+        auto code = shader_cache::compile(path(file), entry, "vs_5_0", nullptr, options_.checkShaders);
         require(device_->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(),
                                             nullptr, &result),
                 entry);
@@ -398,7 +386,7 @@ ShaderSet Renderer::compileShaders()
     };
     auto ps = [&](const wchar_t *file, const char *entry, ComPtr<ID3D11PixelShader> &result)
     {
-        auto code = compile(path(file), entry, "ps_5_0");
+        auto code = shader_cache::compile(path(file), entry, "ps_5_0", nullptr, options_.checkShaders);
         require(device_->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
                                            &result),
                 entry);
@@ -406,11 +394,41 @@ ShaderSet Renderer::compileShaders()
     auto cs = [&](const std::filesystem::path &file, const char *entry, ComPtr<ID3D11ComputeShader> &result,
                   const D3D_SHADER_MACRO *defines = nullptr)
     {
-        auto code = compile(options_.shaderDirectory / file, entry, "cs_5_0", defines);
+        auto code = shader_cache::compile(options_.shaderDirectory / file, entry, "cs_5_0", defines,
+                                          options_.checkShaders);
         require(device_->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(),
                                              nullptr, &result),
                 entry);
+        return code;
     };
+    auto compileRepair = [&](CloudRepairShader &repair, const D3D_SHADER_MACRO *defines)
+    {
+        if (s.buildRepairWorkCS)
+        {
+            cs(L"clouds.hlsl", "PackedRepairCS", repair.shader, defines);
+            if (options_.checkShaders)
+            {
+                ComPtr<ID3D11ComputeShader> tileVariant;
+                cs(L"clouds.hlsl", "RepairCS", tileVariant, defines);
+            }
+            return;
+        }
+        auto code = cs(L"clouds.hlsl", "RepairCS", repair.shader, defines);
+        ComPtr<ID3D11ShaderReflection> reflection;
+        require(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(),
+                           IID_PPV_ARGS(reflection.GetAddressOf())), "Reflect cloud repair shader");
+        UINT x, y, z;
+        reflection->GetThreadGroupSize(&x, &y, &z);
+        // The compact SM5 kernel covers eight pairs of rows per 32x2-thread group.
+        // Older --shader-dir snapshots use one pixel per 8x8 thread group lane.
+        repair.pixelsPerGroup = {x, x == 32 && y == 2 ? 16u : y};
+    };
+    if ((options_.packedCloudRepair || options_.checkShaders)
+        && std::filesystem::exists(path(L"cloud_repair_work.hlsl")))
+    {
+        cs(L"cloud_repair_work.hlsl", "BuildRepairWorkCS", s.buildRepairWorkCS);
+        cs(L"cloud_repair_work.hlsl", "BuildRepairArgsCS", s.buildRepairArgsCS);
+    }
     auto geometry = vs(L"scene.hlsl", "GeometryVS", s.geometryVS);
     vs(L"scene.hlsl", "ShadowVS", s.shadowVS);
     vs(L"scene.hlsl", "FullscreenVS", s.fullscreenVS);
@@ -433,7 +451,15 @@ ShaderSet Renderer::compileShaders()
     cs(L"atmosphere.hlsl", "SkyCS", s.skyCS);
     cs(L"atmosphere.hlsl", "SkyAmbientCS", s.skyAmbientCS);
     cs(L"atmosphere.hlsl", "AerialCS", s.aerialCS);
-    cs(L"clouds.hlsl", "TemporalCS", s.temporalCS);
+    auto temporalCode = cs(L"clouds.hlsl", "TemporalCS", s.temporalCS);
+    // Older shader directories compile out the age texture in ordinary TemporalCS.
+    // Read the actual bytecode contract before choosing the size of the packed target.
+    ComPtr<ID3D11ShaderReflection> reflection;
+    require(D3DReflect(temporalCode->GetBufferPointer(), temporalCode->GetBufferSize(),
+                       IID_PPV_ARGS(reflection.GetAddressOf())), "Reflect TemporalCS");
+    D3D11_SHADER_INPUT_BIND_DESC binding{};
+    s.generalFourPhase = SUCCEEDED(reflection->GetResourceBindingDescByName(
+        "PreviousReconstruction", &binding)) && binding.BindPoint == 30;
     if (options_.cloudTaa || options_.checkShaders)
     {
         // 古い --shader-dir の比較用スナップショットにも、独立した表示パスを適用できる。
@@ -444,25 +470,37 @@ ShaderSet Renderer::compileShaders()
     }
     cs(L"clouds.hlsl", "IntegrateNearCloudCS", s.nearCloudIntegrateCS);
     // 雲の配置・影・描画・画素修復を同じ密度モデルの組で切り替える。
-    const D3D_SHADER_MACRO cumulus[] = {{"CIRRUS_CUMULUS_CLOUDS", "1"}, {nullptr, nullptr}};
-    for (size_t i = 0; i < s.cloudStyles.size(); ++i)
+    // Each style writes its own shader set. The worker uses the free-threaded D3D11
+    // device only; immediate-context work stays on the render thread.
+    const auto compileStyle = [&](CloudStyle kind)
     {
-        auto &style = s.cloudStyles[i];
-        const auto *defines = i == static_cast<size_t>(CloudStyle::Cumulus) ? cumulus : nullptr;
+        const D3D_SHADER_MACRO cumulus[] = {{"CIRRUS_CUMULUS_CLOUDS", "1"}, {nullptr, nullptr}};
+        auto &style = s.cloudStyles[static_cast<size_t>(kind)];
+        const auto *defines = kind == CloudStyle::Cumulus ? cumulus : nullptr;
         cs(L"noise.hlsl", "CloudMapCS", style.mapCS, defines);
         cs(L"clouds.hlsl", "LightNearCloudCS", style.nearCloudCS, defines);
         cs(L"clouds.hlsl", "ShadowCS", style.shadowCS, defines);
         cs(L"clouds.hlsl", "CloudCS", style.marchCS, defines);
-        cs(L"clouds.hlsl", "RepairCS", style.repairCS, defines);
-    }
+        compileRepair(style.repair, defines);
+        // Older --shader-dir captures use their original direct illumination path.
+        if (std::filesystem::exists(path(L"cloud_light_integral.hlsl")))
+        {
+            cs(L"cloud_light_density.hlsl", "LightDensityCS", style.densityCS, defines);
+            cs(L"cloud_light_integral.hlsl", "IntegratedLightCS", style.integralCS, defines);
+        }
+    };
+    auto cumulusBuild = std::async(std::launch::async, compileStyle, CloudStyle::Cumulus);
+    auto classicBuild = std::async(std::launch::async, compileStyle, CloudStyle::Classic);
     if (options_.classicFast || options_.checkShaders)
     {
         const D3D_SHADER_MACRO fast[] = {{"CIRRUS_CLASSIC_FAST", "1"}, {nullptr, nullptr}};
         cs(L"clouds.hlsl", "CloudCS", s.fastClassicMarchCS, fast);
         cs(L"clouds.hlsl", "TemporalCS", s.fastClassicTemporalCS, fast);
-        cs(L"clouds.hlsl", "RepairCS", s.fastClassicRepairCS, fast);
+        compileRepair(s.fastClassicRepair, fast);
         cs(L"clouds.hlsl", "CloudOcclusionCS", s.cloudOcclusionCS, fast);
     }
+    classicBuild.get();
+    cumulusBuild.get();
     D3D11_INPUT_ELEMENT_DESC layout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
@@ -618,7 +656,7 @@ void Renderer::initializeResources()
     // 空の環境光は上半球の散乱を平均した 1 テクセルを霧と地表で共有する。
     transmittance_ = makeTexture(256, 64, DXGI_FORMAT_R16G16B16A16_FLOAT, false, true);
     sky_ = makeTexture(320, 180, DXGI_FORMAT_R16G16B16A16_FLOAT, false, true);
-    skyAmbient_ = makeTexture(1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, false, true);
+    skyAmbient_ = makeTexture(2, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, false, true);
     const bool voxels = options_.nearCloudVoxels && options_.clouds;
     const int voxelWidth = voxels ? nearCloudWidth : 1;
     const int voxelHeight = voxels ? nearCloudHeight : 1;
@@ -1005,12 +1043,29 @@ bool Renderer::fastClassic() const
     return options_.classicFast && options_.cloudStyle == CloudStyle::Classic;
 }
 
-void Renderer::makeCloudRawTargets()
+int Renderer::checkerPhases(const ShaderSet &set) const
 {
-    const int width = options_.checkerboard ? (cloudWidth_ + 1) / 2 : cloudWidth_;
-    const int height = options_.checkerboard && fastClassic() ? (cloudHeight_ + 1) / 2 : cloudHeight_;
+    if (!options_.checkerboard)
+        return 1;
+    if (!set.generalFourPhase && !fastClassic())
+        return 2;
+    if (options_.checkerPhases != 0)
+        return options_.checkerPhases;
+    bool interleaveFour = fastClassic() || options_.quality == Quality::Medium
+                          || options_.quality == Quality::High;
+    return interleaveFour ? 4 : 2;
+}
+
+void Renderer::makeCloudRawTargets(int phases)
+{
+    const int width = phases > 1 ? (cloudWidth_ + 1) / 2 : cloudWidth_;
+    const int height = phases == 4 ? (cloudHeight_ + 1) / 2 : cloudHeight_;
     auto color = makeTexture(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, false, true);
     auto metadata = makeTexture(width, height, DXGI_FORMAT_R32G32_FLOAT, false, true);
+    Texture age;
+    if (phases == 4)
+        age = makeTexture(cloudWidth_, cloudHeight_, DXGI_FORMAT_R32_UINT, false, true);
+    previousReconstruction_ = std::move(age);
     cloudRaw_ = std::move(color);
     metaRaw_ = std::move(metadata);
     rawCloudWidth_ = width;
@@ -1020,6 +1075,7 @@ void Renderer::makeCloudRawTargets()
 void Renderer::makeTargets()
 {
     context_->ClearState();
+    repairWork_ = {};
     int q = static_cast<int>(options_.quality);
     // 雲の縦横解像度はLow=1/4、Medium/High=1/2、Ultra=等倍。
     int divisor = q == 0 ? 4 : (q == 3 ? 1 : 2);
@@ -1042,11 +1098,8 @@ void Renderer::makeTargets()
     context_->ClearUnorderedAccessViewFloat(screenVisibility_.uav.Get(), clearVisibility);
     // RG16Fに雲層全体の透過率と、太陽から見た遮蔽深度の指数値を保存する。
     shadowMap_ = makeTexture(shadowSize_, shadowSize_, DXGI_FORMAT_R16G16_FLOAT, false, true, true);
-    makeCloudRawTargets();
+    makeCloudRawTargets(checkerPhases(shaders_));
     reconstruction_ = makeTexture(cloudWidth_, cloudHeight_, DXGI_FORMAT_R32_UINT, false, true);
-    if (options_.classicFast)
-        previousReconstruction_ =
-            makeTexture(cloudWidth_, cloudHeight_, DXGI_FORMAT_R32_UINT, false, true);
     for (int i = 0; i < 2; i++)
     {
         history_[i] =
@@ -1120,12 +1173,47 @@ ShaderResources Renderer::resources() const
         input[cloudTypeTextureSlot + i] = textureCloudTypes_[i].texture.Get();
     input[cloudRegionTypeSlot] = cloudTypeMap_.texture.Get();
     input[cloudRegionCoverageSlot] = cloudCoverageMap_.texture.Get();
+    if (constants_.lightDensityRegion.w > 0)
+        input[lightDensitySlot] = integratedLight_.srv.Get();
     return input;
+}
+
+void Renderer::prepareRepairWork()
+{
+    // A same-sized uint texture can represent every cloud pixel all the way up to
+    // the D3D11 maximum 2D extent. The count and dispatch arguments do not scale with it.
+    if (!repairWork_.texture)
+        repairWork_ = makeTexture(cloudWidth_, cloudHeight_, DXGI_FORMAT_R32_UINT, false, true);
+    if (!repairCount_.texture)
+        repairCount_ = makeTexture(1, 1, DXGI_FORMAT_R32_UINT, false, true);
+    if (!repairArgs_)
+    {
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = 3 * sizeof(UINT);
+        desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
+        require(device_->CreateBuffer(&desc, nullptr, &repairArgs_), "Cloud repair dispatch arguments");
+        D3D11_UNORDERED_ACCESS_VIEW_DESC view{};
+        view.Format = DXGI_FORMAT_R32_UINT;
+        view.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+        view.Buffer.NumElements = 3;
+        require(device_->CreateUnorderedAccessView(repairArgs_.Get(), &view, &repairArgsUav_),
+                "Cloud repair argument UAV");
+    }
+    const UINT zero[4]{};
+    context_->ClearUnorderedAccessViewUint(repairCount_.uav.Get(), zero);
+    ShaderResources input{};
+    input[19] = reconstruction_.srv.Get();
+    compute(shaders_.buildRepairWorkCS.Get(), (cloudWidth_ + 7) / 8, (cloudHeight_ + 7) / 8, 1,
+            {repairWork_.uav.Get(), repairCount_.uav.Get()}, input);
+    input[19] = nullptr;
+    input[repairCountSlot] = repairCount_.srv.Get();
+    compute(shaders_.buildRepairArgsCS.Get(), 1, 1, 1, {repairArgsUav_.Get()}, input);
 }
 
 void Renderer::compute(ID3D11ComputeShader *shader, int x, int y, int z,
                        const std::vector<ID3D11UnorderedAccessView *> &output,
-                       ShaderResources input)
+                       ShaderResources input, ID3D11Buffer *indirectArguments)
 {
     // SRVは読み出し、UAVは書き込み。同じテクスチャを両方へ同時に束縛しない。
     // パスの前後で不要な束縛を外し、次の処理へ安全に受け渡す。
@@ -1136,7 +1224,10 @@ void Renderer::compute(ID3D11ComputeShader *shader, int x, int y, int z,
     context_->CSSetShaderResources(0, shaderResourceCount, input.data());
     context_->CSSetUnorderedAccessViews(0, static_cast<UINT>(output.size()), output.data(),
                                         nullptr);
-    context_->Dispatch(x, y, z);
+    if (indirectArguments)
+        context_->DispatchIndirect(indirectArguments, 0);
+    else
+        context_->Dispatch(x, y, z);
     const std::array<ID3D11UnorderedAccessView *, D3D11_PS_CS_UAV_REGISTER_COUNT> nullUav{};
     context_->CSSetUnorderedAccessViews(0, static_cast<UINT>(output.size()), nullUav.data(), nullptr);
     context_->CSSetShaderResources(0, shaderResourceCount, empty.data());
@@ -1240,6 +1331,66 @@ void Renderer::updateCloudOcclusion(bool shareLighting, const XMFLOAT4 &previous
                   {position.x, position.z}, constants_.weather.x};
 }
 
+void Renderer::updateLightDensity(bool shareLighting)
+{
+    constants_.lightDensityRegion = {};
+    rebuildLightDensity_ = false;
+    rebuildIntegratedLight_ = false;
+    const auto &shader = shaders_.cloudStyles[static_cast<size_t>(options_.cloudStyle)];
+    if (!options_.lightDensityGrid || !shareLighting || fastClassic() || !shader.integralCS
+        || !options_.clouds || constants_.cloudLayer.z <= 0 || constants_.cloudLayer.w <= 0
+        || constants_.sunDirection.y < 0.035f
+        || constants_.formationControls.x > 0 || weather_.transitionProgress() < 1)
+        return;
+
+    if (!lightDensity_.srv)
+    {
+        lightDensity_ = makeVolume(lightDensityXZ, lightDensityY, lightDensityXZ, DXGI_FORMAT_R16G16_FLOAT);
+        integratedLight_ = makeVolume(integratedLightXZ, integratedLightY, integratedLightXZ,
+                                      DXGI_FORMAT_R16G16B16A16_FLOAT);
+    }
+
+    // The lattice is anchored in advected material coordinates. Recentring moves it by
+    // whole cells, so overlapping nodes still describe the same columns of atmosphere.
+    constexpr float cell = 160, span = lightDensityXZ * cell, snap = 16 * cell;
+    const auto &p = camera_.position;
+    const auto &wind = constants_.wind;
+    const XMFLOAT4 region{std::round((p.x - wind.x) / snap) * snap,
+                          std::round((p.z - wind.y) / snap) * snap, 1 / span, cell};
+    const XMFLOAT2 direction{constants_.weatherEffects.y, constants_.weatherEffects.z};
+    const float mapSun = options_.cloudStyle == CloudStyle::Cumulus
+                             ? std::clamp(constants_.sunDirection.y, -0.08f, 0.45f) : 0;
+    auto &source = lightDensitySource_;
+    rebuildLightDensity_ =
+        std::memcmp(&region, &source.region, sizeof(region)) != 0 || source.style != options_.cloudStyle
+        || std::memcmp(&constants_.cloudLayer, &source.layer, sizeof(source.layer)) != 0
+        || std::memcmp(&constants_.cloudShapeTuning, &source.shape, sizeof(source.shape)) != 0
+        || std::memcmp(&constants_.weather, &source.weather, sizeof(source.weather)) != 0
+        || std::memcmp(&direction, &source.windDirection, sizeof(direction)) != 0
+        || std::abs(mapSun - source.mapSun) > 0.012f
+        || std::abs(wind.x - source.wind.x) > cell || std::abs(wind.y - source.wind.y) > cell
+        || std::abs(wind.z - source.wind.z) > 6
+        || (world_ && (std::abs(p.x - source.cameraXZ.x) > 512 || std::abs(p.z - source.cameraXZ.y) > 512));
+    if (rebuildLightDensity_)
+        source = {region, constants_.cloudLayer, constants_.weather, constants_.cloudShapeTuning,
+                  wind, direction, {p.x, p.z}, mapSun, options_.cloudStyle};
+    const auto &sun = constants_.sunDirection;
+    float dx = sun.x - integratedLightSun_.x, dy = sun.y - integratedLightSun_.y;
+    float dz = sun.z - integratedLightSun_.z;
+    // Moving sunlight only rebuilds the cheap optical-depth atlas. The density grid
+    // is independent of light direction apart from the small Cumulus coverage response.
+    rebuildIntegratedLight_ = rebuildLightDensity_ || dx * dx + dy * dy + dz * dz > 0.000025f
+                              || integratedLightSteps_ != constants_.renderSize.w
+                              || integratedLightTop_ != constants_.formationLayer.y;
+    if (rebuildIntegratedLight_)
+    {
+        integratedLightSun_ = sun;
+        integratedLightSteps_ = constants_.renderSize.w;
+        integratedLightTop_ = constants_.formationLayer.y;
+    }
+    constants_.lightDensityRegion = region;
+}
+
 void Renderer::updateConstants()
 {
     // 雨・湿度・風は天候の補間値、操作した雲の項目だけはパネルの値を使う。
@@ -1262,7 +1413,7 @@ void Renderer::updateConstants()
     const auto previousSun = constants_.sunDirection;
     constants_.formations = formations_.items;
     float cloudBottom = w.cloudBase, cloudTop = w.cloudBase + w.cloudThickness;
-    bool rotatingFormation = false;
+    float maxSwirlSpeed = 0;
     const bool formationsEnabled = soloTextureCloud_ < 0 && options_.formationStrength > 0.0001f;
     for (size_t i = 0; i < formations_.count; ++i)
     {
@@ -1273,7 +1424,11 @@ void Renderer::updateConstants()
         {
             cloudBottom = std::min(cloudBottom, f.base);
             cloudTop = std::max(cloudTop, f.base + f.height);
-            rotatingFormation |= f.kind == 1 && std::abs(f.spin * options_.formationSpeed) > 0;
+            // vortexRotationFactor is at most 1.65 and the density has support out to
+            // 1.7 radii. Bound how far any rotating density can move on the shadow map.
+            if (f.kind == 1)
+                maxSwirlSpeed = std::max(maxSwirlSpeed, 1.65f * 1.7f * f.radius
+                    * std::abs(f.spin * options_.formationSpeed));
         }
     }
     const float phaseStep =
@@ -1401,7 +1556,7 @@ void Renderer::updateConstants()
                                historyValid_ ? 1.0f : 0.0f};
     fullCloudRefresh_ = options_.checkerboard && !historyValid_;
     checkerActive_ = options_.checkerboard && historyValid_;
-    const bool fourPhase = options_.checkerboard && fastClassic();
+    const bool fourPhase = checkerPhases(shaders_) == 4;
     const uint64_t phaseMask = fourPhase ? 3 : 1;
     constants_.checkerboard = {checkerActive_ ? (fourPhase ? 2.0f : 1.0f) : 0.0f,
                                static_cast<float>(frameNumber_ & phaseMask),
@@ -1410,9 +1565,9 @@ void Renderer::updateConstants()
     constexpr float span = 48000;
     float texel = span / shadowSize_;
     float centerX =
-        camera_.position.x + sun.x * (shadowPlane - camera_.position.y) / std::max(sun.y, 0.02f);
+        camera_.position.x + sun.x * (shadowPlane - camera_.position.y) / std::max(sun.y, 0.015f);
     float centerZ =
-        camera_.position.z + sun.z * (shadowPlane - camera_.position.y) / std::max(sun.y, 0.02f);
+        camera_.position.z + sun.z * (shadowPlane - camera_.position.y) / std::max(sun.y, 0.015f);
     constants_.shadowRegion = {std::floor(centerX / texel) * texel,
                                std::floor(centerZ / texel) * texel, span,
                                static_cast<float>(shadowSize_)};
@@ -1430,18 +1585,36 @@ void Renderer::updateConstants()
                                 mergeLightSteps ? 1.0f : 0.0f, taaPhase};
     constants_.controls = {static_cast<float>(options_.debugView), flash,
                            options_.shadows ? 1.0f : 0.0f, options_.clouds ? 1.0f : 0.0f};
-    // 雲影は最大4フレーム共有する。風による移動はサンプル時に毎フレーム補正する。
-    // 雲形・太陽・地図範囲が変わったときと、時間が大きく進んだときは即座に更新する。
-    const uint64_t shadowInterval = shareLighting ? 4 : 1;
+    // Test the displacement of a blocker projected onto the shadow plane in metres.
+    // Comparing the direction components directly would invalidate a 48 km map every
+    // frame as soon as the solar clock advances, even for a sub-texel change.
+    const bool lit = sun.y > 0.015f && options_.shadows && options_.clouds;
+    const float oldSunY = std::max(0.015f, shadowSun_.y);
+    const float newSunY = std::max(0.015f, sun.y);
+    const float sunDrift = (constants_.formationLayer.w - shadowPlane)
+        * std::hypot(sun.x / newSunY - shadowSun_.x / oldSunY,
+                     sun.z / newSunY - shadowSun_.z / oldSunY);
+    const float regionDrift = std::max(std::abs(shadowRegion_.x - constants_.shadowRegion.x),
+                                       std::abs(shadowRegion_.y - constants_.shadowRegion.y));
+    const float cameraDrift = std::hypot(camera_.position.x - shadowCamera_.x,
+                                         camera_.position.z - shadowCamera_.z);
+    const bool localWarp = constants_.nearCloudParams.y > 0 || shadowWarp_ > 0;
+    const float warpError = 430 * std::abs(constants_.nearCloudParams.y - shadowWarp_);
+    const float heightDrift = std::abs(camera_.position.y - shadowCamera_.y);
+    const bool ultraShadow = options_.quality == Quality::Ultra;
+    const float shadowTolerance = (ultraShadow ? 0.25f : 0.5f) * texel;
+    const double maxShadowAge = ultraShadow ? 0.10 : 0.20;
+    const bool moved = regionDrift > 4 * texel
+        || (world_ && cameraDrift > 256)
+        || (localWarp && (cameraDrift + heightDrift + warpError) > shadowTolerance);
     const float controlKey = constants_.controls.z + constants_.controls.w * 2;
-    updateShadow_ =
-        !shadowValid_ || rotatingFormation || frameNumber_ - shadowFrame_ >= shadowInterval
-        || weather_.time() - shadowTime_ >= 1.0 / 15.0 - 1e-6
-        || std::memcmp(&shadowLayer_, &constants_.cloudLayer, sizeof(shadowLayer_)) != 0
-        || std::memcmp(&shadowRegion_, &constants_.shadowRegion, sizeof(shadowRegion_)) != 0
-        || std::memcmp(&shadowSun_, &constants_.sunDirection, sizeof(shadowSun_)) != 0
-        || shadowType_ != constants_.weather.x || shadowControls_ != controlKey
-        || cachedCloudMapWeather_.z != constants_.weather.y;
+    const double shadowAge = weather_.time() - shadowTime_;
+    updateShadow_ = !shadowValid_ || options_.fullCloudLighting || shadowControls_ != controlKey
+        || (sun.y > 0.015f) != (shadowSun_.y > 0.015f)
+        || (lit && (maxSwirlSpeed * shadowAge > shadowTolerance || moved || sunDrift > shadowTolerance
+            || shadowAge >= maxShadowAge - 1e-6
+            || std::memcmp(&shadowLayer_, &constants_.cloudLayer, sizeof(shadowLayer_)) != 0
+            || shadowType_ != constants_.weather.x || cachedCloudMapWeather_.z != constants_.weather.y));
     if (updateShadow_)
     {
         shadowLayer_ = constants_.cloudLayer;
@@ -1451,9 +1624,12 @@ void Renderer::updateConstants()
         shadowControls_ = controlKey;
         shadowWind_ = {constants_.wind.x, constants_.wind.y};
         shadowTime_ = weather_.time();
-        shadowFrame_ = frameNumber_;
+        shadowCamera_ = camera_.position;
+        shadowWarp_ = constants_.nearCloudParams.y;
         shadowValid_ = true;
     }
+    // All lookups of a reused map must still use the origin at which its texels were baked.
+    constants_.shadowRegion = shadowRegion_;
     constants_.cloudPerformance = {constants_.wind.x - shadowWind_.x,
                                    constants_.wind.y - shadowWind_.y, shareLighting ? 1.0f : 0.0f,
                                    static_cast<float>(weather_.time() - shadowTime_)};
@@ -1517,6 +1693,7 @@ void Renderer::updateConstants()
     constants_.worldRendering = {world_ ? 1.0f : 0.0f, localShadows ? 1.0f : 0.0f,
                                  options_.timeOfDay >= 0 ? 1.0f : 0.0f, 0};
     updateCloudOcclusion(shareLighting, previousSun);
+    updateLightDensity(shareLighting);
     D3D11_MAPPED_SUBRESOURCE mapped{};
     require(context_->Map(frameBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped),
             "Map frame constants");
@@ -1806,7 +1983,6 @@ void Renderer::frame(double dt, bool focused)
     const bool fast = fastClassic();
     auto *march = fast ? shaders_.fastClassicMarchCS.Get() : cloudShaders.marchCS.Get();
     auto *temporal = fast ? shaders_.fastClassicTemporalCS.Get() : shaders_.temporalCS.Get();
-    auto *repair = fast ? shaders_.fastClassicRepairCS.Get() : cloudShaders.repairCS.Get();
 
     // 1. 大気の太陽透過率LUT → 雲の配置・高度LUT → 雲影。
     auto input = resources();
@@ -1820,8 +1996,12 @@ void Renderer::frame(double dt, bool focused)
         cachedAerosol_ = constants_.atmosphere.x;
         ++atmosphereUpdates_;
     }
+    // Only the Cumulus coverage channel uses solar elevation, through a clamped smoothstep.
+    // Inside the constant parts of the ramp the weather and height textures are identical.
+    const float coverageSun = options_.cloudStyle == CloudStyle::Cumulus
+        ? std::clamp(constants_.sunDirection.y, -0.08f, 0.45f) : 0.0f;
     const XMFLOAT4 cloudMapWeather{constants_.cloudLayer.z, constants_.weather.x,
-                                   constants_.weather.y, constants_.sunDirection.y};
+                                   constants_.weather.y, coverageSun};
     if (std::memcmp(&cachedCloudMapWeather_, &cloudMapWeather, sizeof(cloudMapWeather)) != 0)
     {
         input = resources();
@@ -1867,6 +2047,22 @@ void Renderer::frame(double dt, bool focused)
     input[25] = nullptr;
     compute(shaders_.skyAmbientCS.Get(), 1, 1, 1, {skyAmbient_.uav.Get()}, input);
     stamp(4);
+    if (rebuildLightDensity_)
+    {
+        input = resources();
+        input[lightDensitySlot] = nullptr;
+        compute(cloudShaders.densityCS.Get(), lightDensityXZ / 4, lightDensityY / 4, lightDensityXZ / 4,
+                {lightDensity_.uav.Get()}, input);
+        ++lightDensityUpdates_;
+    }
+    if (rebuildIntegratedLight_)
+    {
+        input = resources();
+        input[lightDensitySlot] = lightDensity_.srv.Get();
+        compute(cloudShaders.integralCS.Get(), integratedLightXZ / 4, integratedLightY / 4,
+                integratedLightXZ / 4, {integratedLight_.uav.Get()}, input);
+        ++integratedLightUpdates_;
+    }
     if (constants_.nearCloudParams.x > 0)
     {
         compute(cloudShaders.nearCloudCS.Get(), (nearCloudWidth + 3) / 4,
@@ -1887,7 +2083,7 @@ void Renderer::frame(double dt, bool focused)
         ++cloudOcclusionUpdates_;
     }
     // 再投影先の経過フレーム数も、色と深度の履歴と同じタイミングで交換する。
-    if (options_.classicFast)
+    if (previousReconstruction_.texture)
         std::swap(reconstruction_, previousReconstruction_);
     input = resources();
     input[19] = nullptr;
@@ -1922,8 +2118,7 @@ void Renderer::frame(double dt, bool focused)
         input[10] = history_[historyIndex_].srv.Get();
         input[11] = historyMeta_[historyIndex_].srv.Get();
         input[19] = nullptr;
-        if (fast)
-            input[30] = previousReconstruction_.srv.Get();
+        input[30] = previousReconstruction_.srv.Get();
         compute(
             temporal, (cloudWidth_ + 7) / 8, (cloudHeight_ + 7) / 8, 1,
             {history_[write].uav.Get(), historyMeta_[write].uav.Get(), reconstruction_.uav.Get()},
@@ -1936,8 +2131,19 @@ void Renderer::frame(double dt, bool focused)
             // 位相による明るさの差を避けるため、通常描画と同じ照明の共有条件を使う。
             if (fast)
                 input[29] = cloudOcclusion_.srv.Get();
-            compute(repair, (cloudWidth_ + 7) / 8, (cloudHeight_ + 7) / 8, 1,
-                    {history_[write].uav.Get(), historyMeta_[write].uav.Get()}, input);
+            const auto &repair = fast ? shaders_.fastClassicRepair : cloudShaders.repair;
+            const auto tile = repair.pixelsPerGroup;
+            ID3D11Buffer *indirectArguments = nullptr;
+            if (shaders_.buildRepairWorkCS)
+            {
+                prepareRepairWork();
+                input[repairWorkSlot] = repairWork_.srv.Get();
+                input[repairCountSlot] = repairCount_.srv.Get();
+                indirectArguments = repairArgs_.Get();
+            }
+            compute(repair.shader.Get(), (cloudWidth_ + tile.x - 1) / tile.x,
+                    (cloudHeight_ + tile.y - 1) / tile.y, 1,
+                    {history_[write].uav.Get(), historyMeta_[write].uav.Get()}, input, indirectArguments);
         }
     }
     // チェッカーの空画素を修復した後で雲だけをアンチエイリアスする。
@@ -2061,6 +2267,8 @@ void Renderer::startTiming()
             for (size_t i = 0; i < gpuMs_.size(); i++)
             {
                 double ms = (times[i + 1] - times[i]) * 1000.0 / d.Frequency;
+                if (timingSamples_ >= gpuWarmupSamples)
+                    gpuPassSums_[i] += ms;
                 gpuMs_[i] = timingSamples_ ? std::lerp(gpuMs_[i], ms, 0.12) : ms;
             }
             ++timingSamples_;
@@ -2234,7 +2442,8 @@ void Renderer::drawMainControls()
     }
     if (ui_.button(132, 397, 64, 34, "AUTO", weather_.automatic(), 0.7f))
         weather_.setAutomatic(!weather_.automatic());
-    const char *checkerLabel = fastClassic() ? "CB4 [F7]" : "CB [F7]";
+    const int phases = checkerPhases(shaders_);
+    const char *checkerLabel = phases == 4 ? "CB4 [F7]" : (phases == 2 ? "CB2 [F7]" : "CB [F7]");
     if (ui_.button(204, 397, 94, 34, checkerLabel, options_.checkerboard, 0.7f))
     {
         options_.checkerboard = !options_.checkerboard;
@@ -2663,10 +2872,12 @@ void Renderer::key(UINT k)
         options_.textureViewer = !options_.textureViewer;
     if (k == VK_F4)
     {
+        const int oldPhases = checkerPhases(shaders_);
         options_.cloudStyle =
             options_.cloudStyle == CloudStyle::Classic ? CloudStyle::Cumulus : CloudStyle::Classic;
-        if (options_.classicFast && options_.checkerboard)
-            makeCloudRawTargets();
+        const int newPhases = checkerPhases(shaders_);
+        if (newPhases != oldPhases)
+            makeCloudRawTargets(newPhases);
         // 切り替えたフレームから、新しい密度で配置・影・全画素を計算する。
         cloudOcclusionSource_.region.w = 0;
         cachedCloudMapWeather_ = {-1, -1, -1, -1};
@@ -2751,6 +2962,9 @@ void Renderer::key(UINT k)
             auto candidate = compileShaders();
             const auto formationCandidate =
                 options_.formationMode == "custom" ? loadFormationFile() : formations_;
+            const int newPhases = checkerPhases(candidate);
+            if (newPhases != checkerPhases(shaders_))
+                makeCloudRawTargets(newPhases);
             shaders_ = std::move(candidate);
             formations_ = formationCandidate;
             historyValid_ = false;
@@ -2759,6 +2973,7 @@ void Renderer::key(UINT k)
             cachedCloudMapWeather_ = {-1, -1, -1, -1};
             shadowValid_ = false;
             status_ = "Shaders reloaded.";
+            lightDensitySource_.region.w = 0;
         }
         catch (const std::exception &e)
         {
@@ -3007,9 +3222,13 @@ std::string Renderer::diagnostics()
         << ", \"stable_sampling\": " << (constants_.cloudSampling.y > 0.5f ? "true" : "false")
         << ", \"sun_ray_max_steps\": "
         << static_cast<int>(constants_.renderSize.w) - (constants_.cloudSampling.z > 0.5f ? 1 : 0)
+               - (constants_.cloudPerformance.z > 0.5f ? 1 : 0)
         << ", \"occlusion_cache_active\": "
         << (constants_.cloudOcclusionRegion.w > 0.5f ? "true" : "false")
         << ", \"occlusion_cache_updates\": " << cloudOcclusionUpdates_
+        << ", \"light_density_grid_active\": " << (constants_.lightDensityRegion.w > 0 ? "true" : "false")
+        << ", \"light_density_grid_updates\": " << lightDensityUpdates_
+        << ", \"integrated_light_updates\": " << integratedLightUpdates_
         << ", \"shadow_updates\": " << shadowUpdates_
         << ", \"atmosphere_updates\": " << atmosphereUpdates_
         << ", \"shadow_age_seconds\": " << constants_.cloudPerformance.w << "},\n";
@@ -3019,10 +3238,12 @@ std::string Renderer::diagnostics()
     out << "  \"cloud_reconstruction\": {\"enabled\": "
         << (options_.checkerboard ? "true" : "false")
         << ", \"active\": " << (checkerActive_ ? "true" : "false")
+        << ", \"repair_mode\": \"" << (shaders_.buildRepairWorkCS ? "packed" : "tile") << "\""
         << ", \"full_refresh\": " << (fullCloudRefresh_ ? "true" : "false")
         << ", \"logical_size\": [" << cloudWidth_ << ", " << cloudHeight_
         << "], \"raw_allocation\": [" << rawCloudWidth_ << ", " << rawCloudHeight_
-        << "], \"phases\": " << (options_.checkerboard ? (fastClassic() ? 4 : 2) : 1)
+        << "], \"phases\": " << checkerPhases(shaders_)
+        << ", \"phases_requested\": " << options_.checkerPhases
         << ", \"parity\": " << static_cast<int>(constants_.checkerboard.y)
         << ", \"traced_pixels\": " << reconstructionCounts[0] + reconstructionCounts[2]
         << ", \"history_pixels\": " << reconstructionCounts[1]
@@ -3098,7 +3319,18 @@ std::string Renderer::diagnostics()
         << ",\n  \"gpu_frame_ms\": " << gpu << ",\n  \"gpu_pass_ms\": {";
     for (size_t i = 0; i < gpuMs_.size(); i++)
         out << (i ? ", " : "") << '\"' << stageNames[i] << "\": " << gpuMs_[i];
-    out << "}\n}\n";
+    const uint64_t settledFrames = timingSamples_ > gpuWarmupSamples ? timingSamples_ - gpuWarmupSamples : 0;
+    out << "},\n  \"gpu_mean_samples\": " << settledFrames << ",\n  \"gpu_mean_pass_ms\": ";
+    if (settledFrames == 0)
+        out << "null";
+    else
+    {
+        out << '{';
+        for (size_t i = 0; i < gpuPassSums_.size(); ++i)
+            out << (i ? ", " : "") << '"' << stageNames[i] << "\": " << gpuPassSums_[i] / settledFrames;
+        out << '}';
+    }
+    out << "\n}\n";
     return out.str();
 }
 
