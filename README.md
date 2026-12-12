@@ -92,6 +92,7 @@ Visual Studio ではリポジトリ直下の **`CirrusEngine.sln`** を開き、
 | F7 | 雲のチェッカーボード描画を切り替え |
 | F8 / F9 | 特殊雲のプリセットを切り替え / 選択中の雲を見渡す視点へ |
 | F10 | 雲の調整パネルを開く・閉じる |
+| F11 | Classic の軽量描画をオン・オフ（起動時はオン） |
 | F12 / R / Esc | PNG と診断保存 / カメラ初期化 / 終了 |
 
 左パネルで太陽時と露出、右上で天候を選べます。`--camera valley` などの雲の撮影用視点では太陽の高度と方位を手動調整できます。ノイズ生成シェーダーの編集は再起動で生成済みテクスチャへ反映されます。
@@ -100,9 +101,15 @@ Visual Studio ではリポジトリ直下の **`CirrusEngine.sln`** を開き、
 
 晴天と晴れ曇りでは、同じ高さに並んだ雲底から、低く広がる積雲と何段にも盛り上がる積雲が混じって見えます。天候マップで雲ごとの広がりと雲頂の高さを決め、3Dノイズで雲頂のふくらみと雲底のほつれを付けます。**Classic** は大小の雲塊を重ね、頭上の雲の厚みから天空光の遮蔽を求めます。**Cumulus** は少ないノイズ参照で雲塊を作り、短い太陽方向のレイと雲影マップから光の届き方を近似します。
 
-起動時は Classic が既定です。Cumulus で起動するには `start.cmd --cloud-style cumulus` を使います。実行中は **F4** または左下の **CLASSIC [F4] / CUMULUS [F4]** で切り替えます。そのフレームで雲影と描画履歴を更新します。
+引数なしで起動すると **Classic の軽量描画** が有効です。Cumulus で起動するには `start.cmd --cloud-style cumulus` を使います。実行中は **F4** または左下の **CLASSIC [F4] / CUMULUS [F4]** で切り替えます。そのフレームで雲影と描画履歴を更新します。
 
 `start.cmd --cloud-style classic --classic-fast` では、Classic専用の遮蔽格子を使えます。通常のClassicとCumulusでもMedium / Highは4相が既定です。左パネルの **CB2 / CB4 [F7]** に現在の位相数を表示します。[描画と遮蔽の仕組み](docs/architecture.md#classicの4相描画と遮蔽共有)
+
+**F11** または F10 の **FAST [F11]** で、Classic の軽量描画と通常描画を切り替えられます。通常描画で起動するには `start.cmd --no-cloud-fast-march` を使います。軽量描画を明示する `--cloud-fast-march` も引き続き使えます。
+
+軽量描画では、日中の積雲に風に乗る大小の渦を加え、太陽を向いた房と、その奥のくぼみで直射光と天空光の強さを変えます。縁の細かさを0にすると、追加の変形と陰影も消えます。
+
+Low・Medium・Highでは、天候が安定しているときに遠景の照明を約82 km四方の格子で共有します。雲の奥ほど視線の歩幅を広げ、残りの透過率が最大2%で積分を止めます。日没や太陽付近では省略を控え、雲の内部・局所雲・雷の発光中は通常の積分に戻ります。[計算方法と追加メモリ](docs/implementation-guide.md#f11で描く積雲と遠景の照明)
 
 ## 雲を調整する
 
@@ -259,7 +266,9 @@ roll -2400 15500 4200 2450 1300 0.84 9
 
 ## テクスチャ生成ツール
 
-**Cirrus Texture Studio** はC#のWindowsアプリです。雲の基本形状を作るPerlin–Worley、輪郭用の詳細Worley、天候マップ、雲の変位マップ、薄雲・筋雲・うろこ雲の雲層マスクを周期境界付きで生成します。シード、3Dの解像度（32³・64³・128³）、密度と雲量の補正を指定できます。元のGPUシェーダーと同じ用途・チャンネル構成で、シードに応じて異なる雲の分布を作ります。
+**Cirrus Texture Studio** はC#のWindowsアプリです。雲の基本形状を作るPerlin–Worley、輪郭用の詳細Worley、天候マップ、雲の変位マップ、薄雲・筋雲・うろこ雲の雲層マスクを周期境界付きで生成します。シード、3Dの解像度（32³・64³・128³・256³、または基本128³と詳細256³の組み合わせ）、密度と雲量の補正を指定できます。元のGPUシェーダーと同じ用途・チャンネル構成で、シードに応じて異なる雲の分布を作ります。
+
+エンジンで生成する3Dノイズ解像度は、基本／詳細の順にLow・Mediumが128³／128³、Highが128³／256³、Ultraが256³／256³です。画質ボタンまたはCキーで切り替えると、解像度が変わるボリュームを再生成します。`--cloud-base-resolution 128|256` と `--cloud-detail-resolution 128|256` で個別に指定できます。各テクスチャはRGBA16Fで、全ミップ込みのメモリは128³で約18 MiB、256³で約146 MiBです。外部DDSパックを読み込む場合はファイルの寸法を使い、明示した解像度だけを照合します。起動ログ、F3のテクスチャ表示、キャプチャJSONの `cloud_textures` で実際の寸法を確認できます。
 
 1. 配布フォルダの **`TextureStudio\CirrusTextureStudio.exe`** を開きます。Visual Studioからビルドした場合は `out\vs\Release\TextureStudio` にあります。実行には **.NET 8 Desktop Runtime（x64）** が必要です。
 2. **生成** を押し、X・Y・Zの断面や色チャンネルを選びます。**3×3 タイル** で繰り返しを確認でき、表示中の断面をPNGで保存できます。
@@ -295,6 +304,9 @@ cmake --install build --config Release --prefix out/CirrusEngine
 # 実 GPU で48フレーム描画して保存。非表示ウィンドウで Direct3D を使用。
 .\build\Release\CirrusEngine.exe --headless --no-ui --capture captures/day.png --frames 48 --weather partly --debug-layer
 
+# 横から光を受ける積雲を、画面と同じ4Kの雲バッファに保存
+.\build\Release\CirrusEngine.exe --headless --no-ui --capture captures/crown-side.png --width 3840 --height 2160 --frames 32 --quality high --cloud-buffer full --checker-phases 4 --weather partly --camera clouds --sun-elevation 36 --sun-azimuth 95
+
 # 夕景
 .\build\Release\CirrusEngine.exe --headless --no-ui --capture captures/sunset.png --sun-elevation 5 --sun-azimuth -12
 
@@ -311,6 +323,8 @@ cmake --install build --config Release --prefix out/CirrusEngine
 # CPU テスト、シェーダー、49ケースの実描画、大型雲・再構成・雨・雷・天候まで検証
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate.ps1
 ```
+
+画面と雲を一緒に高解像度化するには、`--width`・`--height` と `--cloud-buffer full` を指定します。上の積雲の例で `--width 5120 --height 2880 --no-checkerboard` にすると、5Kの全画素を毎フレーム直接レイマーチします。雲の房を作る2枚の3Dテクスチャを両方256³に固定するには、`--cloud-base-resolution 256 --cloud-detail-resolution 256` を加えます。
 
 保存時は既定で固定刻み 1/60 秒になります。`--fixed-dt`、`--width`、`--height`、`--quality low|medium|high|ultra`、`--weather clear|partly|overcast|rain|storm`、`--sun-elevation`、`--sun-azimuth`、`--exposure`、`--no-cloud-shadows` を指定できます。通常の起動は実時間で進みます。
 
@@ -360,7 +374,7 @@ Low / Ultraは通常2相、Medium / HighとClassic Fastは通常4相です。`--
 
 この2026-11-04の比較では、両版の雲解像度は800×450、視線384サンプル、光は最大12サンプル、雲影は1024²でした。隣接点での照明共有、風の移動を補正した雲影の更新分散、大気透過率LUTの再利用で計算を減らしました。[画像比較](docs/images/cloud-performance.jpg)と[計測JSON](docs/benchmarks/cloud-performance.json)を保存しています。
 
-当時の5場面でRGB平均差は0.009～0.173 / 255でした。現行版で照明の共有を比較する場合は `--full-cloud-lighting` を指定すると、各点の太陽側積分と毎フレームの雲影生成を確認できます。通常の3D照明格子だけを切り替えるには `--no-light-density-grid` を使います。
+当時の5場面でRGB平均差は0.009～0.173 / 255でした。現行版で照明の共有を比較する場合は `--full-cloud-lighting` を指定すると、各点の太陽側積分と毎フレームの雲影生成を確認できます。基本格子と遠景格子の両方を無効にするには `--no-light-density-grid` を使います。
 
 ```powershell
 # 120フレームのウォームアップ後、表示を含む実時間で測定

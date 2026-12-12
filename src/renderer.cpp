@@ -31,6 +31,8 @@ constexpr std::array<int, 4> shadowSizes{256, 512, 768, 1536};
 constexpr int cloudOcclusionXZ = 128, cloudOcclusionY = 24;
 constexpr int lightDensityXZ = 192, lightDensityY = 48;
 constexpr int integratedLightXZ = 128, integratedLightY = 32;
+// The horizon uses half as many height slices, packed above the regular volume.
+constexpr int horizonDensityY = lightDensityY / 2, horizonLightY = integratedLightY / 2;
 constexpr float flightStartHeight = 32.0f;
 // 視錐台内のセルに照明を共有し、奥行き方向に散乱光と透過率を積み上げる。
 constexpr int nearCloudWidth = 80, nearCloudHeight = 44, nearCloudSlices = 32;
@@ -137,7 +139,8 @@ struct NoiseDds
     std::vector<uint16_t> texels;
 };
 
-NoiseDds readNoiseDds(const std::filesystem::path &path, DXGI_FORMAT format, bool volume)
+NoiseDds readNoiseDds(const std::filesystem::path &path, DXGI_FORMAT format, bool volume,
+                      UINT requestedSize = 0)
 {
     std::ifstream file(path, std::ios::binary);
     const std::string name = path.filename().string();
@@ -148,8 +151,9 @@ NoiseDds readNoiseDds(const std::filesystem::path &path, DXGI_FORMAT format, boo
     NoiseDdsHeader header{};
     if (!file.read(reinterpret_cast<char *>(&header), sizeof(header)))
         throw std::runtime_error("Incomplete DDS header: " + name);
-    const bool supportedSize = volume ? header.width == 32 || header.width == 64 || header.width == 128
-                                      : header.width == 512;
+    const bool supportedSize = volume
+        ? header.width == 32 || header.width == 64 || header.width == 128 || header.width == 256
+        : header.width == 512;
     const UINT channels = format == DXGI_FORMAT_R16G16_FLOAT ? 2 : 4;
     const UINT dimension =
         volume ? D3D11_RESOURCE_DIMENSION_TEXTURE3D : D3D11_RESOURCE_DIMENSION_TEXTURE2D;
@@ -161,6 +165,10 @@ NoiseDds readNoiseDds(const std::filesystem::path &path, DXGI_FORMAT format, boo
         || header.mipCount > 1 || header.depth != (volume ? header.width : 0)
         || header.pitch != header.width * channels * sizeof(uint16_t))
         throw std::runtime_error("Unsupported cloud texture DDS header: " + name);
+    if (requestedSize != 0 && header.width != requestedSize)
+        throw std::runtime_error(name + " contains a " + std::to_string(header.width)
+                                 + " cubed volume, but the requested resolution is "
+                                 + std::to_string(requestedSize) + ". Omit the override to use its native size.");
 
     NoiseDds data;
     data.size = header.width;
@@ -478,7 +486,15 @@ ShaderSet Renderer::compileShaders()
         if (std::filesystem::exists(path(L"cloud_light_integral.hlsl")))
         {
             cs(L"cloud_light_density.hlsl", "LightDensityCS", style.densityCS, defines);
-            cs(L"cloud_light_integral.hlsl", "IntegratedLightCS", style.integralCS, defines);
+            auto integral = cs(L"cloud_light_integral.hlsl", "IntegratedLightCS", style.integralCS, defines);
+            // A --shader-dir snapshot from before the horizon grid expects one full-height atlas.
+            ComPtr<ID3D11ShaderReflection> layoutInfo;
+            require(D3DReflect(integral->GetBufferPointer(), integral->GetBufferSize(),
+                               IID_PPV_ARGS(layoutInfo.GetAddressOf())), "Reflect IntegratedLightCS");
+            D3D11_SHADER_VARIABLE_DESC scale{};
+            auto *frame = layoutInfo->GetConstantBufferByName("Frame");
+            style.supportsHorizonGrid = SUCCEEDED(frame->GetVariableByName("HorizonLightScale")->GetDesc(&scale))
+                                        && (scale.uFlags & D3D_SVF_USED) != 0;
         }
     };
     auto cumulusBuild = std::async(std::launch::async, compileStyle, CloudStyle::Cumulus);
@@ -578,6 +594,89 @@ Texture Renderer::makeTexture(int w, int h, DXGI_FORMAT format, bool target, boo
     return result;
 }
 
+void Renderer::updateCloudNoise()
+{
+    const auto &packDirectory = options_.cloudTextureDirectory;
+    UINT baseSize = options_.cloudBaseResolution;
+    UINT detailSize = options_.cloudDetailResolution;
+    if (baseSize == 0)
+        baseSize = options_.quality == Quality::Ultra ? 256u : 128u;
+    if (detailSize == 0)
+        detailSize = options_.quality >= Quality::High ? 256u : 128u;
+
+    // Imported dimensions are authoritative after loading. Resizing, changing the
+    // checker mode or selecting another preset in the same size tier needs no upload.
+    if (baseNoise_ && detailNoise_ && (!packDirectory.empty()
+        || (baseSize == baseNoiseSize_ && detailSize == detailNoiseSize_)))
+        return;
+
+    auto makeCloudNoise = [&](const wchar_t *name, UINT &size, UINT kind,
+                              ComPtr<ID3D11ShaderResourceView> &output)
+    {
+        NoiseDds imported;
+        if (!packDirectory.empty())
+        {
+            imported = readNoiseDds(packDirectory / name, DXGI_FORMAT_R16G16B16A16_FLOAT, true,
+                                    kind == 0 ? options_.cloudBaseResolution : options_.cloudDetailResolution);
+            size = imported.size;
+        }
+        D3D11_TEXTURE3D_DESC d{};
+        d.Width = d.Height = d.Depth = size;
+        d.MipLevels = 0;
+        d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags =
+            D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
+        d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        ComPtr<ID3D11Texture3D> texture;
+        require(device_->CreateTexture3D(&d, nullptr, &texture), "Noise texture");
+        require(device_->CreateShaderResourceView(texture.Get(), nullptr, &output), "Noise SRV");
+        if (!imported.texels.empty())
+        {
+            context_->UpdateSubresource(texture.Get(), 0, nullptr, imported.texels.data(),
+                                        imported.pitch, imported.pitch * size);
+            context_->GenerateMips(output.Get());
+            return;
+        }
+        D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+        ud.Format = d.Format;
+        ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
+        ud.Texture3D.WSize = size;
+        ComPtr<ID3D11UnorderedAccessView> uav;
+        require(device_->CreateUnorderedAccessView(texture.Get(), &ud, &uav), "Noise UAV");
+        D3D11_MAPPED_SUBRESOURCE m{};
+        require(context_->Map(noiseBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m),
+                "Noise parameters");
+        const std::array<UINT, 4> parameters{size, kind, 0, 0};
+        std::memcpy(m.pData, parameters.data(), 16);
+        context_->Unmap(noiseBuffer_.Get(), 0);
+        ID3D11Buffer *cb = noiseBuffer_.Get();
+        context_->CSSetConstantBuffers(1, 1, &cb);
+        compute(shaders_.noiseCS.Get(), (size + 7) / 8, (size + 7) / 8, (size + 7) / 8, {uav.Get()},
+                {});
+        context_->GenerateMips(output.Get());
+    };
+    // Build the changed volumes as candidates. Publish sizes and both SRVs together
+    // so an allocation failure cannot leave active textures and their metadata apart.
+    auto base = baseNoise_;
+    auto detail = detailNoise_;
+    if (!base || baseSize != baseNoiseSize_)
+        makeCloudNoise(L"base-noise.dds", baseSize, 0, base);
+    if (!detail || detailSize != detailNoiseSize_)
+        makeCloudNoise(L"detail-noise.dds", detailSize, 1, detail);
+    if (baseNoise_)
+        log("Updated base cloud noise to " + std::to_string(baseSize) + "^3 and detail noise to "
+            + std::to_string(detailSize) + "^3.");
+    // CloudMapCS also reads the base volume to place convective crests.
+    if (base.Get() != baseNoise_.Get())
+        cachedCloudMapWeather_ = {-1, -1, -1, -1};
+    baseNoise_ = std::move(base);
+    detailNoise_ = std::move(detail);
+    baseNoiseSize_ = baseSize;
+    detailNoiseSize_ = detailSize;
+    lightDensitySource_.region.w = 0;
+}
+
 void Renderer::initializeResources()
 {
     D3D11_BLEND_DESC rainBlend{};
@@ -668,54 +767,7 @@ void Renderer::initializeResources()
         context_->ClearUnorderedAccessViewFloat(cloudOcclusion_.uav.Get(), clear);
     }
     const auto &packDirectory = options_.cloudTextureDirectory;
-    auto makeCloudNoise = [&](const wchar_t *name, UINT &size, UINT kind,
-                              ComPtr<ID3D11ShaderResourceView> &output)
-    {
-        NoiseDds imported;
-        if (!packDirectory.empty())
-        {
-            imported = readNoiseDds(packDirectory / name, DXGI_FORMAT_R16G16B16A16_FLOAT, true);
-            size = imported.size;
-        }
-        D3D11_TEXTURE3D_DESC d{};
-        d.Width = d.Height = d.Depth = size;
-        d.MipLevels = 0;
-        d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-        d.Usage = D3D11_USAGE_DEFAULT;
-        d.BindFlags =
-            D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
-        d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
-        ComPtr<ID3D11Texture3D> texture;
-        require(device_->CreateTexture3D(&d, nullptr, &texture), "Noise texture");
-        require(device_->CreateShaderResourceView(texture.Get(), nullptr, &output), "Noise SRV");
-        if (!imported.texels.empty())
-        {
-            context_->UpdateSubresource(texture.Get(), 0, nullptr, imported.texels.data(),
-                                        imported.pitch, imported.pitch * size);
-            context_->GenerateMips(output.Get());
-            return;
-        }
-        D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
-        ud.Format = d.Format;
-        ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
-        ud.Texture3D.WSize = size;
-        ComPtr<ID3D11UnorderedAccessView> uav;
-        require(device_->CreateUnorderedAccessView(texture.Get(), &ud, &uav), "Noise UAV");
-        D3D11_MAPPED_SUBRESOURCE m{};
-        require(context_->Map(noiseBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m),
-                "Noise parameters");
-        const std::array<UINT, 4> parameters{size, kind, 0, 0};
-        std::memcpy(m.pData, parameters.data(), 16);
-        context_->Unmap(noiseBuffer_.Get(), 0);
-        ID3D11Buffer *cb = noiseBuffer_.Get();
-        context_->CSSetConstantBuffers(1, 1, &cb);
-        compute(shaders_.noiseCS.Get(), (size + 7) / 8, (size + 7) / 8, (size + 7) / 8, {uav.Get()},
-                {});
-        context_->GenerateMips(output.Get());
-    };
-    // 通常は128³をGPUで生成し、パックが指定されたときはDDSからミップ0を読む。
-    makeCloudNoise(L"base-noise.dds", baseNoiseSize_, 0, baseNoise_);
-    makeCloudNoise(L"detail-noise.dds", detailNoiseSize_, 1, detailNoise_);
+    updateCloudNoise();
     // 解析的なセル群は起動時だけ評価。レイの各点では共有3Dテクスチャを1回読む。
     const auto bakeBegin = std::chrono::steady_clock::now();
     const auto control = bakeCloudControlVolume();
@@ -784,7 +836,8 @@ void Renderer::initializeResources()
         makeTerrain();
     ui_.initialize(device_.Get());
     if (packDirectory.empty())
-        log("Generated periodic Perlin-Worley 128^3 / Worley 128^3 noise and weather field.");
+        log("Generated periodic Perlin-Worley " + std::to_string(baseNoiseSize_) + "^3 / detail Worley "
+            + std::to_string(detailNoiseSize_) + "^3 noise and weather field.");
     else
         log("Loaded cloud texture DDS pack (base " + std::to_string(baseNoiseSize_) + "^3, detail "
             + std::to_string(detailNoiseSize_) + "^3, weather/displacement 512^2).");
@@ -1067,6 +1120,7 @@ void Renderer::makeCloudRawTargets(int phases)
 void Renderer::makeTargets()
 {
     context_->ClearState();
+    updateCloudNoise();
     repairWork_ = {};
     int q = static_cast<int>(options_.quality);
     // 雲の縦横解像度はLow=1/4、Medium/High=1/2、Ultra=等倍。
@@ -1335,15 +1389,25 @@ void Renderer::updateLightDensity(bool shareLighting)
         || constants_.formationControls.x > 0 || weather_.transitionProgress() < 1)
         return;
 
-    if (!lightDensity_.srv)
+    // 遠景は水平方向に 8/3 倍の範囲。密度格子と積分格子をそれぞれ1回の
+    // Dispatchで更新し、太陽だけが動いた場合は密度の再計算を避ける。
+    const bool horizon = shader.supportsHorizonGrid && options_.cloudFastMarch
+                         && options_.cloudStyle == CloudStyle::Classic && constants_.sunDirection.y > 0.14f
+                         && constants_.nearCloudParams.x == 0 && constants_.nearCloudParams.y == 0;
+    constants_.cloudShapeTuning.w = horizon ? 3.0f / 8.0f : 0;
+    if (!lightDensity_.srv || horizon != horizonLightGrid_)
     {
-        lightDensity_ = makeVolume(lightDensityXZ, lightDensityY, lightDensityXZ, DXGI_FORMAT_R16G16_FLOAT);
-        integratedLight_ = makeVolume(integratedLightXZ, integratedLightY, integratedLightXZ,
+        const int densityY = lightDensityY + (horizon ? horizonDensityY : 0);
+        const int lightingY = integratedLightY + (horizon ? horizonLightY : 0);
+        lightDensity_ = makeVolume(lightDensityXZ, densityY, lightDensityXZ, DXGI_FORMAT_R16G16_FLOAT);
+        integratedLight_ = makeVolume(integratedLightXZ, lightingY, integratedLightXZ,
                                       DXGI_FORMAT_R16G16B16A16_FLOAT);
+        horizonLightGrid_ = horizon;
+        lightDensitySource_.region.w = 0;
     }
 
-    // The lattice is anchored in advected material coordinates. Recentring moves it by
-    // whole cells, so overlapping nodes still describe the same columns of atmosphere.
+    // Snap the origin to 2560 m of advected material. This is 16 local density cells
+    // or exactly 6 distant density cells and 4 distant light cells.
     constexpr float cell = 160, span = lightDensityXZ * cell, snap = 16 * cell;
     const auto &p = camera_.position;
     const auto &wind = constants_.wind;
@@ -1356,7 +1420,7 @@ void Renderer::updateLightDensity(bool shareLighting)
     rebuildLightDensity_ =
         std::memcmp(&region, &source.region, sizeof(region)) != 0 || source.style != options_.cloudStyle
         || std::memcmp(&constants_.cloudLayer, &source.layer, sizeof(source.layer)) != 0
-        || std::memcmp(&constants_.cloudShapeTuning, &source.shape, sizeof(source.shape)) != 0
+        || constants_.cloudShapeTuning.x != source.shape.x || constants_.cloudShapeTuning.y != source.shape.y
         || std::memcmp(&constants_.weather, &source.weather, sizeof(source.weather)) != 0
         || std::memcmp(&direction, &source.windDirection, sizeof(direction)) != 0
         || std::abs(mapSun - source.mapSun) > 0.012f
@@ -1398,7 +1462,8 @@ void Renderer::updateConstants()
         w.density = 0;
     }
     constants_.cloudShapeTuning = {1.0f / cloudOverrides_.scale.value_or(1.0f),
-                                   cloudOverrides_.edgeDetail.value_or(1.0f), 0, 0};
+                                   cloudOverrides_.edgeDetail.value_or(1.0f),
+                                   options_.cloudFastMarch && !options_.fullCloudLighting ? 1.0f : 0.0f, 0};
     const auto drift = weather_.wind();
     const auto oldFormations = constants_.formations;
     const auto oldFormationControls = constants_.formationControls;
@@ -2043,7 +2108,8 @@ void Renderer::frame(double dt, bool focused)
     {
         input = resources();
         input[lightDensitySlot] = nullptr;
-        compute(cloudShaders.densityCS.Get(), lightDensityXZ / 4, lightDensityY / 4, lightDensityXZ / 4,
+        const int slices = lightDensityY + (horizonLightGrid_ ? horizonDensityY : 0);
+        compute(cloudShaders.densityCS.Get(), lightDensityXZ / 4, slices / 4, lightDensityXZ / 4,
                 {lightDensity_.uav.Get()}, input);
         ++lightDensityUpdates_;
     }
@@ -2051,7 +2117,8 @@ void Renderer::frame(double dt, bool focused)
     {
         input = resources();
         input[lightDensitySlot] = lightDensity_.srv.Get();
-        compute(cloudShaders.integralCS.Get(), integratedLightXZ / 4, integratedLightY / 4,
+        const int slices = integratedLightY + (horizonLightGrid_ ? horizonLightY : 0);
+        compute(cloudShaders.integralCS.Get(), integratedLightXZ / 4, slices / 4,
                 integratedLightXZ / 4, {integratedLight_.uav.Get()}, input);
         ++integratedLightUpdates_;
     }
@@ -2490,7 +2557,9 @@ void Renderer::drawCloudSettings()
 bool Renderer::drawBaseCloudControls()
 {
     bool changed = false;
-    if (ui_.button(18, 357, 288, 28, "RESET TO WEATHER", false, 0.72f)
+    if (ui_.button(195, 357, 111, 28, "FAST [F11]", options_.cloudFastMarch, 0.68f))
+        key(VK_F11);
+    if (ui_.button(18, 357, 171, 28, "RESET TO WEATHER", false, 0.72f)
         && cloudOverrides_.active())
     {
         cloudOverrides_ = {};
@@ -2891,6 +2960,11 @@ void Renderer::key(UINT k)
             options_.debugView = 0;
         }
     }
+    if (k == VK_F11)
+    {
+        options_.cloudFastMarch = !options_.cloudFastMarch;
+        historyValid_ = false;
+    }
     if (k == VK_F12)
         captureRequested_ = true;
     if (k == VK_F7)
@@ -3216,6 +3290,7 @@ std::string Renderer::diagnostics()
     out << "  \"cloud_shadows_enabled\": " << (options_.shadows ? "true" : "false") << ",\n";
     out << "  \"cloud_optimization\": {\"lighting_reuse\": "
         << (constants_.cloudPerformance.z > 0.5f ? "true" : "false")
+        << ", \"fast_march_requested\": " << (options_.cloudFastMarch ? "true" : "false")
         << ", \"stable_sampling\": " << (constants_.cloudSampling.y > 0.5f ? "true" : "false")
         << ", \"sun_ray_max_steps\": "
         << static_cast<int>(constants_.renderSize.w) - (constants_.cloudSampling.z > 0.5f ? 1 : 0)
@@ -3224,6 +3299,7 @@ std::string Renderer::diagnostics()
         << (constants_.cloudOcclusionRegion.w > 0.5f ? "true" : "false")
         << ", \"occlusion_cache_updates\": " << cloudOcclusionUpdates_
         << ", \"light_density_grid_active\": " << (constants_.lightDensityRegion.w > 0 ? "true" : "false")
+        << ", \"horizon_light_grid_active\": " << (constants_.cloudShapeTuning.w > 0 ? "true" : "false")
         << ", \"light_density_grid_updates\": " << lightDensityUpdates_
         << ", \"integrated_light_updates\": " << integratedLightUpdates_
         << ", \"shadow_updates\": " << shadowUpdates_

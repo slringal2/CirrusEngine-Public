@@ -160,8 +160,10 @@ void ShadowCS(uint3 id : SV_DispatchThreadID)
 }
 
 // 太陽方向の二次レイで自己遮蔽を評価する。現在の密度は視線またはボクセルで既に求めている。
-float lightOpticalDepth(float3 p, float localDensity)
+float lightOpticalDepth(float3 p, float localDensity, out float sunwardFalloff,
+                        bool compact = false)
 {
+    sunwardFalloff = 0;
     float3 radial = p - planetCenter();
     float height = length(radial) - PLANET_RADIUS;
     float projected = dot(radial, SunDirection.xyz);
@@ -191,13 +193,17 @@ float lightOpticalDepth(float3 p, float localDensity)
     const float3 nodes = float3(0.212340538, 0.590533136, 0.911412040);
     const float3 cumulativeWeights = float3(0.391344320, 0.779537789, 1.0);
     [loop]
-    for (int i = first; i < steps && begin < distance; i++)
+    for (int i = first; i < steps && begin < distance;)
     {
-        float span = stepLength * (mergeLastSteps && i + 1 == steps ? 1 + growth : 1);
+        bool nearNode = combineNear && i <= 3;
+        // Preserve the sunward shoulder. Combine the coarser pairs farther down
+        // the ray into one interval of the same physical length.
+        bool pair = compact && !nearNode && i >= 2
+                    && i + 1 < steps - (mergeLastSteps ? 1 : 0);
+        float span = stepLength * (pair || (mergeLastSteps && i + 1 == steps) ? 1 + growth : 1);
         float end = min(distance, begin + span);
         bool leading = i == 0;
-        float sampleDistance = lerp(begin, end, leading ? 2.0 / 3.0 : 0.5);
-        bool nearNode = combineNear && i <= 3;
+        float sampleDistance = lerp(begin, end, leading ? 2.0 / 3.0 : (pair ? 0.43 : 0.5));
         if (nearNode)
         {
             end = nearLength * cumulativeWeights[i - 1];
@@ -212,12 +218,18 @@ float lightOpticalDepth(float3 p, float localDensity)
         }
         float footprint = filterLight ? max(0, (end - begin - 35) * 0.65) : 0;
         float density = cloudDensity(samplePosition, CUMULUS_CLOUDS || i < 6, footprint);
+        // The first solar probe already resolves the same shoulder as the eye sample.
+        // Store the signed falloff over a reference 90 m. Fading very short segments
+        // prevents a tiny difference at the shell boundary becoming a strong gradient.
+        if (i == first)
+            sunwardFalloff = clamp((localDensity - density) * 90 / max(sampleDistance, 35), -1, 1);
         // 短い光路・フル照明の最初の区間は2点則。既知の端点と2/3地点を使う。
         float meanDensity = leading ? 0.25 * localDensity + 0.75 * density : density;
         tau += meanDensity * cloudExtinction() * (end - begin);
         begin = end;
         if (!nearNode)
-            stepLength *= growth;
+            stepLength *= pair ? growth * growth : growth;
+        i += pair ? 2 : 1;
         if (tau > (CUMULUS_CLOUDS ? 14 : 18))
             break;
     }
@@ -228,6 +240,15 @@ float lightOpticalDepth(float3 p, float localDensity)
         tau -= log(max(distantVisibility, 0.0001));
     }
     return tau;
+}
+
+float crownLightWeight(float h)
+{
+    // The low-quality paths retain their wider filtering. A diffuse rain layer has
+    // no directional crown response. The interface with the voxel view uses this too.
+    if (CLASSIC_FAST || CloudSampling.y > 0.5)
+        return 0;
+    return cumulusAmount() * smoothstep(0.12, 0.38, h) * smoothstep(0.01, 0.12, SunDirection.y);
 }
 
 float classicSkyVisibility(float3 p, float localDensity)
@@ -244,14 +265,23 @@ float classicSkyVisibility(float3 p, float localDensity)
     return exp(-meanDensity * reach * cloudExtinction() * 0.6);
 }
 
-// One trilinear lookup provides both light integrals, the local density at bake
+// Each grid lookup provides both light integrals, the local density at bake
 // time, and the second moment of solar optical depth. Thin silhouettes still get
 // their exact procedural density on the primary ray.
-bool sharedIntegratedLight(float3 p, float h, float density, out float2 visibility)
+bool sharedIntegratedLight(float3 p, float h, float density, bool filtered, float probeWeight,
+                           out float2 visibility, out float falloff, out bool usedProbe)
 {
     visibility = 0;
+    falloff = 0;
+    usedProbe = false;
     float2 uv = (p.xz - Wind.xy - LightDensityRegion.xy) * LightDensityRegion.z + 0.5;
-    if (any(uv <= 0.008) || any(uv >= 0.992) || h <= 0 || h >= 1)
+    // 遠景の低解像度格子とは幅のある領域で連続的に混ぜる。
+    // ここで粗くするのは散乱光だけ。雲の輪郭と濃度は従来の視線サンプルを使う。
+    float edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    bool wide = filtered && HorizonLightScale > 0;
+    float2 horizonUV = (uv - 0.5) * HorizonLightScale + 0.5;
+    float2 testUV = wide ? horizonUV : uv;
+    if (any(testUV <= 0.008) || any(testUV >= 0.992) || h <= 0 || h >= 1)
         return false;
     if (NearCloudParams.y > 0)
     {
@@ -263,15 +293,50 @@ bool sharedIntegratedLight(float3 p, float h, float density, out float2 visibili
         if (dot(closest, closest) < (NearCloudParams.w + 320) * (NearCloudParams.w + 320))
             return false;
     }
-    float4 field = IntegratedLight.SampleLevel(LinearClamp, float3(uv.x, (h * 31 + 0.5) / 32, uv.y), 0);
+    float y = lightGridSlice(h, false, LIGHT_SLICES);
+    float4 field = IntegratedLight.SampleLevel(LinearClamp, float3(uv.x, y, uv.y), 0);
+    [branch]
+    if (wide && (edge > 0.34 || field.w > 500))
+    {
+        float3 q = float3(horizonUV.x, lightGridSlice(h, true, LIGHT_SLICES), horizonUV.y);
+        float4 distant = IntegratedLight.SampleLevel(LinearClamp, q, 0);
+        // w に無効印が入った光路や、手前の格子を出た座標は混ぜない。
+        float blend = field.w > 500 ? 1 : smoothstep(0.34, 0.466, edge);
+        field = blend >= 1 ? distant : lerp(field, distant, blend);
+        probeWeight *= 1 - blend;
+    }
     float variance = max(0, field.w - field.x * field.x);
     float tolerance = 0.70 + 0.36 * field.x;
     float delta = density - field.z;
-    // Optical-depth discontinuities, occluded far borders and sharp local lobes
-    // take the direct ray. Correct smaller sub-voxel density changes over the first 75 m.
-    if (variance > tolerance * tolerance || abs(delta) > 0.46)
+    // exp(-平均光学厚) は平均透過率より小さい。軽量モードでは分散による
+    // 補正を光学厚の2割以内に制限し、遮蔽の急変と格子外は直接追跡に戻す。
+    float spread = lerp(2.4, 6.0, smoothstep(0.22, 0.5, edge)) + 0.38 * field.x;
+    if (filtered ? variance > min(50, spread * spread)
+                 : (variance > tolerance * tolerance || abs(delta) > 0.46))
         return false;
-    float tau = max(0, field.x + delta * 75 * cloudExtinction());
+    float correction = delta * 75;
+    if (filtered)
+        field.x -= min(0.15 * variance, 0.20 * field.x);
+    // The primary ray already knows the local fine density. Compare it with the
+    // mean on the lit side of the same lobe; the atlas carries the long light path.
+    [branch]
+    if (probeWeight > 0.015 && field.x < 9)
+    {
+        float offsetM = clamp(100 / CloudShapeTuning.x, 55, 135);
+        float3 ahead = p + SunDirection.xyz * offsetM;
+        float aheadH = (altitude(ahead) - CloudLayer.x) / CloudLayer.y;
+        float2 aheadUV = uv + SunDirection.xz * (offsetM * LightDensityRegion.z);
+        if (aheadH > 0 && aheadH < 1 && all(aheadUV > 0.008) && all(aheadUV < 0.992))
+        {
+            float sy = lightGridSlice(aheadH, false, LIGHT_SLICES);
+            float coarseAhead = IntegratedLight.SampleLevel(
+                LinearClamp, float3(aheadUV.x, sy, aheadUV.y), 0).z;
+            falloff = probeWeight * (1 - smoothstep(5, 9, field.x))
+                      * clamp((density - coarseAhead) * (90 / offsetM), -1, 1);
+            usedProbe = true;
+        }
+    }
+    float tau = max(0, field.x + correction * cloudExtinction());
     if (CUMULUS_CLOUDS)
     {
         float reach = integratedLightReach(p, CloudLayer.x + h * CloudLayer.y);
@@ -300,26 +365,57 @@ float3 cloudSkyAmbient()
     return SkyAmbient.Load(int3(1, 0, 0)).rgb + moonlight;
 }
 
+// Probe the density change along the sun over a single lobe. The warped
+// material position belongs to the same body that supplied the extinction.
+float localLightSlope(BackgroundCloudSample cloud, float footprint)
+{
+    CloudBodySample body = cloud.body;
+    if (cloud.head.density * cloud.headWeight > body.density)
+        body = cloud.head;
+    float scale = CloudShapeTuning.x;
+    float3 offset = SunDirection.xyz * float3(scale, 0.94, scale) * (26 / max(1, scale));
+    float3 uv = (body.shapePosition - float3(0, Wind.z, 0)) * 0.0022 + body.warp * 0.17;
+    float lod = cloudDetailLod(max(6, footprint) * max(1, scale), 0.0022);
+    float3 back = DetailNoise.SampleLevel(LinearWrap, uv - offset * 0.0022, lod).rgb;
+    float3 ahead = DetailNoise.SampleLevel(LinearWrap, uv + offset * 0.0022, lod).rgb;
+    return clamp(dot(back - ahead, float3(2.15, 1.15, 0.52)), -1, 1) * (1 - cloud.dilution);
+}
+
 float3 shadeCloud(float3 p, float2 cloud, float tau, float skyVisibility, float2 phases,
-                  float3 skyAmbient)
+                  float3 skyAmbient, float sunwardFalloff, float2 response = 1)
 {
     float density = cloud.x, h = cloud.y;
-    float3 sunlight = SolarExposure.rgb * sunTransmittance(p);
+    float3 sunlight = SolarExposure.rgb * sunTransmittance(p) * response.x;
+    skyAmbient *= response.y;
+    // The first sunward density sample is denser than the eye sample inside a
+    // sheltered fold. Extra attenuation belongs in the scattered sunlight;
+    // skylight still fills the pocket. Thin edges and deep interiors fade out.
+    float crown = crownLightWeight(h);
+    float innerShell = smoothstep(0.10, 0.9, tau) * (1 - smoothstep(3.0, 8.0, tau));
+    float pocket = smoothstep(0.02, 0.48, -sunwardFalloff);
+    float broadTau = tau + 0.75 * crown * saturate(CloudShapeTuning.y) * innerShell * pocket;
+    // The clumpy lobe is unresolved within the transport step. Broaden its
+    // effective phase as either the incoming column or the local 220 m of liquid
+    // becomes optically thick. Both HG lobes integrate to one. Thin fringes keep
+    // the narrow silver lining without applying a cap in display space.
+    float localColumn = 220 * density * cloudExtinction();
+    float broaderFraction = crown * 0.92 * (1 - exp(-tau - localColumn));
+    float effectivePhase = lerp(phases.x, phases.y, broaderFraction);
     float3 lighting;
     if (CUMULUS_CLOUDS)
     {
         float backScatter = remap01(density * cloudExtinction(), 0.0015, 0.012) / PI;
-        float single = max(phases.x, backScatter) * exp(-tau);
-        float multiple = 0.53 * max(phases.y, backScatter * 0.36) * exp(-tau * 0.35);
+        float single = max(effectivePhase, backScatter) * exp(-tau);
+        float multiple = 0.53 * max(phases.y, backScatter * 0.36) * exp(-broadTau * 0.35);
         float3 ambient = skyAmbient * lerp(0.19, 0.86, exp(-tau * 0.28))
                          * lerp(1, 0.52, Weather.y);
         lighting = sunlight * (single + multiple) + ambient;
     }
     else
     {
-        float single = phases.x * exp(-tau);
-        float multiple = 0.32 * phases.y * exp(-tau * 0.45)
-                         + 0.18 / (4 * PI) * exp(-tau * 0.12);
+        float single = effectivePhase * exp(-tau);
+        float multiple = 0.32 * phases.y * exp(-broadTau * 0.45)
+                         + 0.18 / (4 * PI) * exp(-broadTau * 0.12);
         float powder = 1 - exp(-density * 4);
         // 空と同じ半球の入射光を使う。雲底の露出と鉛直遮蔽は別々に掛ける。
         float3 ambient = skyAmbient * lerp(0.40, 1.10, h);
@@ -376,10 +472,11 @@ void LightNearCloudCS(uint3 id : SV_DispatchThreadID)
     [branch]
     if (volumeExtinction > 0)
     {
-        float tau = lightOpticalDepth(p, cloud.x);
+        float sunwardFalloff;
+        float tau = lightOpticalDepth(p, cloud.x, sunwardFalloff);
         float skyVisibility = CUMULUS_CLOUDS ? 1 : classicSkyVisibility(p, cloud.x);
         float2 phases = cloudPhases(dot(ray, SunDirection.xyz));
-        scatter = shadeCloud(p, cloud, tau, skyVisibility, phases, skyAmbient) * volumeExtinction;
+        scatter = shadeCloud(p, cloud, tau, skyVisibility, phases, skyAmbient, sunwardFalloff) * volumeExtinction;
     }
     [branch]
     if (layerExtinction > 0)
@@ -446,7 +543,8 @@ void CloudOcclusionCS(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    float3 values = float3(lightOpticalDepth(p, density), classicSkyVisibility(p, density), density);
+    float unusedFalloff;
+    float3 values = float3(lightOpticalDepth(p, density, unusedFalloff), classicSkyVisibility(p, density), density);
     float3 scaled = scaleOcclusionForVariance(values);
     CloudOcclusionOutput[id] = float4(values, dot(scaled, scaled));
 }
@@ -563,11 +661,38 @@ float2 cloudSegment(float3 ray, float scene)
     return float2(start, end);
 }
 
-float coarseCloudStep(float3 p, out float height, out float h, out BackgroundCloudSample background)
+// 風と共に動く細かな渦。大きな流れで細かい渦の位置をずらし、
+// 単一波長が並ぶのを避ける。遠景では画素の投影幅に合わせて小さい方から消す。
+float3 cloudSurfaceOffset(float3 p, float h, float pixelWidth, float amount)
+{
+    float scale = CloudShapeTuning.x;
+    float width = pixelWidth * max(1, scale);
+    float weight = amount * smoothstep(0.10, 0.40, h) * (1 - smoothstep(0.88, 1, h));
+    weight *= 1 - smoothstep(14, 52, width);
+    float3 material = (p - float3(Wind.x, Wind.z, Wind.y)) * scale;
+    float3 outer = CloudWarpVolume.SampleLevel(LinearWrap, material * 0.00271, 0).rgb - 0.5;
+    float3 inner = CloudWarpVolume.SampleLevel(LinearWrap,
+        material.yzx * 0.0071 + outer.zxy * 0.23, 0).rgb - 0.5;
+    return weight / scale * (114 * outer + 46 * inner * (1 - smoothstep(6, 22, width)));
+}
+
+float coarseCloudStep(float3 p, float distance, float surface, out float height,
+                      out float h, out BackgroundCloudSample background)
 {
     height = altitude(p);
     h = (height - CloudLayer.x) / CloudLayer.y;
-    background = sampleBackgroundCloud(p, h);
+    // 変位を密度の検索座標に限定する。消散の積分距離と光の格子は物理位置のまま。
+    // 空区間の大きな歩幅で雲頂が消えないように、ここでは画素の投影幅だけを見る。
+    float pixelWidth = distance * 1.1 / RenderSize.y;
+    float3 shapePoint = p;
+    float sampleH = h;
+    [branch]
+    if (surface > 0 && h > 0.10 && pixelWidth < 52)
+    {
+        shapePoint += cloudSurfaceOffset(p, h, pixelWidth, surface);
+        sampleH = (altitude(shapePoint) - CloudLayer.x) / CloudLayer.y;
+    }
+    background = sampleBackgroundCloud(shapePoint, sampleH, true, pixelWidth);
     float density = background.density * CloudLayer.w;
     return compositeFormationDensity(p, height, h, false, density).x;
 }
@@ -648,9 +773,21 @@ CloudRayResult traceCloudRay(uint2 pixel)
     accumulated.distanceMoment = 0;
     accumulated.weightSum = 0;
     float mu = dot(ray, SunDirection.xyz);
-    // 太陽円盤は背景よりずっと明るいので、その付近では透過率をさらに追う。
-    // 通常は T < 0.005 で打ち切り、太陽方向に近い視線は 0.00005 まで積分する。
-    float transmittanceLimit = mu > 0.9996 ? 0.00005 : 0.005;
+    // A low sun casts long, colored shadows. Restore the original sampling
+    // gradually as it sets, and keep the original near the sun in the image.
+    bool fastMarch = CloudShapeTuning.z > 0.5 && !CUMULUS_CLOUDS && !CLASSIC_FAST
+                     && !nearView && FormationControls.x == 0 && Controls.y < 0.002;
+    float budget = fastMarch ? smoothstep(0.14, 0.26, SunDirection.y)
+                               * (1 - smoothstep(0.84, 0.965, mu)) : 0;
+    // When the remaining transmission is small, front layers already supply
+    // nearly all the radiance. Preserve the much stricter solar-disk cutoff.
+    float transmittanceLimit = mu > 0.9996 ? 0.00005 : lerp(0.005, 0.020, budget);
+    // 飛行で視錐台ボクセルが有効になる手前から渦の追加分を徐々に消す。
+    // 視線と太陽のなす角は陰影にだけ使い、雲の形には使わない。
+    float eyeHeight = altitude(CameraTime.xyz);
+    float gap = max(CloudLayer.x - eyeHeight, eyeHeight - CloudLayer.x - CloudLayer.y);
+    float surface = fastMarch ? smoothstep(0.14, 0.26, SunDirection.y) * smoothstep(1100, 1600, gap)
+                                * cumulusAmount() * saturate(CloudShapeTuning.y) : 0;
     float2 phases = cloudPhases(mu);
     float3 skyAmbient = cloudSkyAmbient();
     float cachedTau = 0, cachedSkyVisibility = 1, cachedDensity = 0, cachedDistance = -1e9;
@@ -660,6 +797,9 @@ CloudRayResult traceCloudRay(uint2 pixel)
     bool haveLighting = false, cachedFromVolume = false;
     bool shareAcrossRays = CLASSIC_FAST && CloudOcclusionRegion.w > 0.5 && mu < 0.96;
     bool useIntegratedLight = !CLASSIC_FAST && LightDensityRegion.w > 0 && mu < 0.965;
+    // Extra light-atlas lookup budget per primary ray (also used by repair rays).
+    int solarProbeCount = 0;
+    float cachedFalloff = 0;
     int refinement = 0;
     float cursor = start;
 
@@ -672,24 +812,33 @@ CloudRayResult traceCloudRay(uint2 pixel)
         float minStep = nearView ? cursor * minStepGrowth : remainingDistance / (steps - i);
         minStep = min(minStep, remainingDistance);
         float distanceScale = lerp(0.60, 1, saturate(cursor / 18000));
-        float baseStep = emptyStep * distanceScale;
+        // Keep the high-frequency integration on the exposed surface. Farther
+        // behind it at most T of any additional layer can reach the eye.
+        float screened = budget * (1 - smoothstep(0.09, 0.63, accumulated.transmittance));
+        int maxRefinement = screened > 0.64 ? 2 : 3;
+        refinement = min(refinement, maxRefinement);
+        float baseStep = emptyStep * distanceScale * (1 + 0.7 * screened);
+        // 遠景だけ歩幅を最大60%広げる。薄層の並びと雲縁の再分割は維持する。
+        baseStep *= 1 + budget * smoothstep(7200, 21500, cursor) * 0.6;
         float ds = fineStep ? min(fineStepLength, remainingDistance)
                             : min(remainingDistance, max(minStep, baseStep * exp2(-refinement)));
         float t = cursor + (fineStep ? 0.5 : jitter) * ds;
         float3 p = CameraTime.xyz + ray * t;
         float height, backgroundHeight;
         BackgroundCloudSample background;
-        float coarse = coarseCloudStep(p, height, backgroundHeight, background);
+        float coarse = coarseCloudStep(p, t, surface, height, backgroundHeight, background);
 
         // Bauer (2019), slide 50. 粗い形状に当たった区間を同じ始点から最大3回二分する。
         [loop]
-        while (!fineStep && coarse >= 0.001 && refinement < 3 && ds > minStep * 1.15)
+        while (!fineStep && coarse >= 0.001 && refinement < maxRefinement && ds > minStep * 1.15)
         {
-            refinement++;
-            ds = max(minStep, ds * 0.5);
+            // 明確に雲塊を捉えたら中間の再試行だけを省く。始点は維持する。
+            int levels = budget > 0.6 && coarse > 0.3 ? maxRefinement - refinement : 1;
+            refinement += levels;
+            ds = max(minStep, ds * exp2(-levels));
             t = cursor + jitter * ds;
             p = CameraTime.xyz + ray * t;
-            coarse = coarseCloudStep(p, height, backgroundHeight, background);
+            coarse = coarseCloudStep(p, t, surface, height, backgroundHeight, background);
         }
         float segmentStart = cursor;
         cursor = fineStep && i + 1 == fineSteps ? start + fineDistance : cursor + ds;
@@ -724,6 +873,9 @@ CloudRayResult traceCloudRay(uint2 pixel)
         // 暗く滑らかな内部だけ少し長く再利用する。新しい密度は全ステップで評価する。
         float pixelRadius = clamp(t * 2.4 / RenderSize.y, 20, 160);
         float reuseDistance = min(180, pixelRadius / transverse);
+        bool fastLighting = budget > 0.6 && t >= 1500;
+        if (t >= 1500)
+            reuseDistance *= 1 + 0.45 * budget + 1.35 * screened;
         if (cachedTau > 5 && cachedSkyVisibility < 0.4 && density > 0.25)
             reuseDistance *= 1.3;
         // 距離と密度の近い点では遮蔽を再利用する。Cumulusは奇数ステップでのみ再利用する。
@@ -733,7 +885,8 @@ CloudRayResult traceCloudRay(uint2 pixel)
         allowSharedOcclusion = allowSharedOcclusion || (useIntegratedLight && t > 350);
         float densityTolerance =
             cachedFromVolume ? max(0.025, density * 0.12) : max(0.04, density * 0.2);
-        bool reuseLighting = CloudPerformance.z > 0.5 && haveLighting
+        densityTolerance *= 1 + 0.9 * screened;
+        bool reuseLighting = (CloudPerformance.z > 0.5 || fastLighting) && haveLighting
                              && (!CUMULUS_CLOUDS || (i & 1) != 0)
                              && (!cachedFromVolume || allowSharedOcclusion)
                              && t - cachedDistance < reuseDistance
@@ -745,13 +898,23 @@ CloudRayResult traceCloudRay(uint2 pixel)
             bool previousFromVolume = cachedFromVolume;
             float2 visibility = 0;
             cachedFromVolume = false;
+            cachedFalloff = 0;
             [branch]
             if (allowSharedOcclusion)
             {
                 if (CLASSIC_FAST)
                     cachedFromVolume = sharedCloudOcclusion(p, backgroundHeight, density, visibility);
                 else
-                    cachedFromVolume = sharedIntegratedLight(p, backgroundHeight, density, visibility);
+                {
+                    float probeWeight = solarProbeCount < 3 ? crownLightWeight(backgroundHeight) : 0;
+                    probeWeight *= smoothstep(0.04, 0.30, accumulated.transmittance)
+                                   * (1 - smoothstep(50, 120, footprint));
+                    bool usedProbe;
+                    cachedFromVolume = sharedIntegratedLight(p, backgroundHeight, density, fastLighting, probeWeight,
+                                                             visibility, cachedFalloff, usedProbe);
+                    if (usedProbe)
+                        ++solarProbeCount;
+                }
             }
             [branch]
             if (cachedFromVolume)
@@ -761,11 +924,11 @@ CloudRayResult traceCloudRay(uint2 pixel)
             }
             else
             {
-                cachedTau = lightOpticalDepth(p, density);
+                cachedTau = lightOpticalDepth(p, density, cachedFalloff, fastLighting);
                 if (!CUMULUS_CLOUDS)
                     cachedSkyVisibility = classicSkyVisibility(p, density);
             }
-            if (CloudPerformance.z > 0.5)
+            if (CloudPerformance.z > 0.5 || fastLighting)
             {
                 // 太陽に沿う方向微分 d(tau)/ds = -sigma_t を初期勾配に使う。次の
                 // 実測点からは横ずれや天空光も含む割線勾配へ切り替える。空隙・光源
@@ -787,8 +950,24 @@ CloudRayResult traceCloudRay(uint2 pixel)
             float2 bound = float2(1.25, 0.15);
             lightingEstimate += clamp(lightingSlope * (t - cachedDistance), -bound, bound);
         }
-        float3 lighting = shadeCloud(p, cloudSample, max(lightingEstimate.x, 0),
-                                      saturate(lightingEstimate.y), phases, skyAmbient);
+        float sunTau = max(lightingEstimate.x, 0);
+        float sky = saturate(lightingEstimate.y);
+        float2 response = 1;
+        float surfaceLight = budget * surface * smoothstep(0.09, 0.35, backgroundHeight)
+                             * (1 - smoothstep(2, 8, lightingEstimate.x))
+                             * (1 - smoothstep(24, 54, footprint));
+        [branch]
+        if (surfaceLight > 0.008)
+        {
+            float facing = localLightSlope(background, footprint);
+            // 房の明るい面には太陽光が回り込む。遮られた部分にも天空光を残す。
+            float exposed = exp(-1.35 * sunTau) * lerp(0.40, 1, sky);
+            float sunGain = lerp(0.48, 2.45, exposed) * (1 + 0.88 * facing);
+            float skyGain = lerp(0.72, 1.38, exposed) * (1 + 0.48 * facing);
+            response = lerp(1, float2(sunGain, skyGain), surfaceLight);
+        }
+        float3 lighting = shadeCloud(p, cloudSample, sunTau, sky, phases, skyAmbient,
+                                     cachedFalloff, response);
 
         // 消散と散乱の重みを、距離のモーメントにも使う。
         // For uniform extinction in a segment, the expected scatter depth measured

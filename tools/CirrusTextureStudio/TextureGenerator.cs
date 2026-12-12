@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace CirrusTextureStudio;
 
-internal readonly record struct GenerationSettings(int Seed, int Size, float DensityBias, float CoverageBias);
+internal readonly record struct GenerationSettings(int Seed, int Size, int DetailSize, float DensityBias, float CoverageBias);
 
 internal sealed record TextureData(string FileName, int Size, int Depth, int Channels, Half[] Texels);
 
@@ -15,11 +15,15 @@ internal static class TextureGenerator
     public static TexturePack Generate(GenerationSettings settings, CancellationToken cancellation)
     {
         int size = settings.Size;
-        if (size is not (32 or 64 or 128))
-            throw new ArgumentOutOfRangeException(nameof(settings), "3D size must be 32, 64 or 128.");
+        if (size is not (32 or 64 or 128 or 256))
+            throw new ArgumentOutOfRangeException(nameof(settings), "3D size must be 32, 64, 128 or 256.");
+        int detailSize = settings.DetailSize;
+        if (detailSize != size && detailSize != 256)
+            throw new ArgumentOutOfRangeException(nameof(settings), "Detail size must match the base size or be 256.");
 
         var baseNoise = new TextureData("base-noise.dds", size, size, 4, new Half[size * size * size * 4]);
-        var detailNoise = new TextureData("detail-noise.dds", size, size, 4, new Half[size * size * size * 4]);
+        var detailNoise = new TextureData("detail-noise.dds", detailSize, detailSize, 4,
+            new Half[detailSize * detailSize * detailSize * 4]);
         var weather = new TextureData("weather-map.dds", WeatherSize, 1, 4, new Half[WeatherSize * WeatherSize * 4]);
         var displacement = new TextureData("cloud-displacement.dds", WeatherSize, 1, 2,
             new Half[WeatherSize * WeatherSize * 2]);
@@ -43,6 +47,7 @@ internal static class TextureGenerator
         var cells8 = new PeriodicGrid(8, seed, gradients: true);
         var cells16 = new PeriodicGrid(16, seed, gradients: true);
         var cells32 = new PeriodicGrid(32, seed, gradients: true);
+        bool sharedGrid = size == detailNoise.Size;
 
         // 同じセルをPerlinとWorleyで使い、詳細ボリュームともWorleyの3帯域を共有する。
         Parallel.For(0, size, parallel, z =>
@@ -56,7 +61,7 @@ internal static class TextureGenerator
                     Vector3 uv = (new Vector3(x, y, z) + new Vector3(0.5f)) * inverseSize;
                     Vector3 p4 = uv * 4, p8 = uv * 8, p16 = uv * 16, p32 = uv * 32;
                     float w4 = cells4.Worley(p4), w8 = cells8.Worley(p8);
-                    float w16 = cells16.Worley(p16), w32 = cells32.Worley(p32);
+                    float w16 = cells16.Worley(p16);
                     float perlin = cells4.Gradient(p4) * 0.533333f + cells8.Gradient(p8) * 0.266667f
                                 + cells16.Gradient(p16) * 0.133333f + cells32.Gradient(p32) * 0.066667f;
                     perlin = Saturate((perlin - 0.28f) / 0.44f);
@@ -64,7 +69,29 @@ internal static class TextureGenerator
                     float shape = Lerp(worley, 1, perlin) + settings.DensityBias;
                     int index = ((z * size + y) * size + x) * 4;
                     WriteRgba(baseNoise.Texels, index, Saturate((shape - 0.42f) / 0.52f), w4, w8, w16);
-                    WriteRgba(detailNoise.Texels, index, w4, w8, w16, w32);
+                    if (sharedGrid)
+                        WriteRgba(detailNoise.Texels, index, w4, w8, w16, cells32.Worley(p32));
+                }
+            }
+        });
+        if (sharedGrid)
+            return;
+
+        // For a 256-cubed detail pack, retain the identical 128-cubed base and
+        // evaluate just the four stored distance fields at their new texel centres.
+        int detailSize = detailNoise.Size;
+        Parallel.For(0, detailSize, parallel, z =>
+        {
+            float inverseSize = 1f / detailSize;
+            for (int y = 0; y < detailSize; y++)
+            {
+                parallel.CancellationToken.ThrowIfCancellationRequested();
+                for (int x = 0; x < detailSize; x++)
+                {
+                    Vector3 uv = (new Vector3(x, y, z) + new Vector3(0.5f)) * inverseSize;
+                    int index = ((z * detailSize + y) * detailSize + x) * 4;
+                    WriteRgba(detailNoise.Texels, index, cells4.Worley(uv * 4), cells8.Worley(uv * 8),
+                        cells16.Worley(uv * 16), cells32.Worley(uv * 32));
                 }
             }
         });

@@ -12,16 +12,19 @@ void LightDensityCS(uint3 id : SV_DispatchThreadID)
     if (any(id >= size))
         return;
 
+    bool horizon;
+    float h = lightGridHeight(id.y, DENSITY_SLICES, horizon);
+    float scale = horizon ? HorizonLightScale : 1;
     float2 xz = LightDensityRegion.xy + Wind.xy
-                + ((id.xz + 0.5) / float2(size.xz) - 0.5) / LightDensityRegion.z;
-    float h = id.y / float(size.y - 1);
+                + ((id.xz + 0.5) / float2(size.xz) - 0.5) / (LightDensityRegion.z * scale);
     float height = CloudLayer.x + h * CloudLayer.y;
     // Match the actual atmospheric shell, including the camera-centred exploration chart.
     float2 radial = xz - planetCenter().xz;
     float radialSq = dot(radial, radial);
     float radius = PLANET_RADIUS + height;
     float y = height - radialSq / (radius + sqrt(max(radius * radius - radialSq, 0)));
-    BackgroundCloudSample cloud = sampleBackgroundCloud(float3(xz.x, y, xz.y), h, false);
-    float fine = detailBackgroundCloud(cloud, 0.45 * LightDensityRegion.w);
+    float footprint = 0.45 * LightDensityRegion.w / scale;
+    BackgroundCloudSample cloud = sampleBackgroundCloud(float3(xz.x, y, xz.y), h, false, footprint);
+    float fine = detailBackgroundCloud(cloud, footprint);
     LightDensityOutput[id] = float2(fine, cloud.density) * CloudLayer.w;
 }

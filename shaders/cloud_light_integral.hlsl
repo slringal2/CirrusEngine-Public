@@ -3,10 +3,11 @@
 Texture3D<float2> DensitySource : register(t50);
 RWTexture3D<float4> IntegratedLightOutput : register(u0);
 
-float2 densityAt(float2 uv, float h)
+float2 densityAt(float2 uv, float h, bool horizon)
 {
     // The first and last nodes of the density atlas sit on the two shell boundaries.
-    return DensitySource.SampleLevel(LinearClamp, float3(uv.x, (saturate(h) * 47 + 0.5) / 48, uv.y), 0);
+    float y = lightGridSlice(h, horizon, DENSITY_SLICES);
+    return DensitySource.SampleLevel(LinearClamp, float3(uv.x, y, uv.y), 0);
 }
 
 [numthreads(4, 4, 4)]
@@ -17,19 +18,21 @@ void IntegratedLightCS(uint3 id : SV_DispatchThreadID)
     if (any(id >= size))
         return;
     float2 uv = (id.xz + 0.5) / float2(size.xz);
-    float h = id.y / float(size.y - 1);
+    bool horizon;
+    float h = lightGridHeight(id.y, LIGHT_SLICES, horizon);
+    float invSpan = LightDensityRegion.z * (horizon ? HorizonLightScale : 1);
     float height = CloudLayer.x + h * CloudLayer.y;
-    float2 xz = LightDensityRegion.xy + Wind.xy + (uv - 0.5) / LightDensityRegion.z;
+    float2 xz = LightDensityRegion.xy + Wind.xy + (uv - 0.5) / invSpan;
     float2 radial = xz - planetCenter().xz;
     float r = PLANET_RADIUS + height;
     float y = height - dot(radial, radial) / (r + sqrt(max(0, r * r - dot(radial, radial))));
     float3 p = float3(xz.x, y, xz.y);
     float reach = integratedLightReach(p, height);
-    float2 densities = densityAt(uv, h);
+    float2 densities = densityAt(uv, h, horizon);
     float up = min(900, (1 - h) * CloudLayer.y);
     float skyDensity = densities.x / 9
-        + 0.512485826 * densityAt(uv, h + 0.355051026 * up / CloudLayer.y).y
-        + 0.376403063 * densityAt(uv, h + 0.844948974 * up / CloudLayer.y).y;
+        + 0.512485826 * densityAt(uv, h + 0.355051026 * up / CloudLayer.y, horizon).y
+        + 0.376403063 * densityAt(uv, h + 0.844948974 * up / CloudLayer.y, horizon).y;
     float tauSky = skyDensity * up * cloudExtinction() * 0.6;
 
     // Fixed-density texture lookups only. Never clamp light that leaves the atlas to
@@ -42,7 +45,7 @@ void IntegratedLightCS(uint3 id : SV_DispatchThreadID)
     for (int i = 0; i < count && tau < 17; ++i)
     {
         float d = (i + 0.5) * ds;
-        float2 lightUv = uv + SunDirection.xz * (d * LightDensityRegion.z);
+        float2 lightUv = uv + SunDirection.xz * (d * invSpan);
         float guard = 0.5 * LightDensityRegion.w * LightDensityRegion.z;
         if (any(lightUv < guard) || any(lightUv > 1 - guard))
         {
@@ -52,7 +55,7 @@ void IntegratedLightCS(uint3 id : SV_DispatchThreadID)
         float lightH = (altitude(p + SunDirection.xyz * d) - CloudLayer.x) / CloudLayer.y;
         if (lightH > 1)
             break;
-        float2 lightDensity = densityAt(lightUv, lightH);
+        float2 lightDensity = densityAt(lightUv, lightH, horizon);
         float density = CUMULUS_CLOUDS ? lightDensity.x
                          : lerp(lightDensity.x, lightDensity.y, smoothstep(890, 1165, d));
         tau += density * ds * cloudExtinction();

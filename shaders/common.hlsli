@@ -68,7 +68,8 @@ cbuffer Frame : register(b0)
     float4x4 GrassLightViewProjection;
     float4 GroundLighting; // x: SSAO、y: 接触影、z: 草影の有効フラグ。w: 焦点距離[pixel]
     float4 SceneDepthProjection; // x/y: 透視投影の深度係数 A/B
-    float4 CloudShapeTuning; // x: 雲の水平サイズの逆数、y: 雲縁の侵食倍率
+    float3 CloudShapeTuning; // x: 雲の水平サイズの逆数、y: 雲縁の侵食倍率、z: 軽量レイマーチ
+    float HorizonLightScale; // C++ cloudShapeTuning.w。遠景の照明格子の水平縮尺（0は無効）
     // 中央高度[m]、半厚[m]、ピーク消散係数[m^-1]、水平タイル周期の逆数[m^-1]。
     float4 TextureCloudLayers[TEXTURE_CLOUD_LAYER_COUNT];
     // x: shape-map size, y: use thickness/height channels, z: last index in the type ramp.
@@ -494,12 +495,37 @@ CloudBodySample cumulusCloudShape(
     return result;
 }
 
-CloudBodySample cloudBodyShape(float3 shapePosition, float h, float4 placement, float convection)
+float cloudDetailLod(float footprint, float frequency)
+{
+    // テクスチャ上の投影幅に合わせる。footprint=0は従来どおりミップ0。
+    return log2(max(1, footprint * frequency * CloudSampling.x * 0.65));
+}
+
+// Keep the rounded parent continuous. The smaller cells gently displace its
+// shoulder and lose their influence in gaps between puffs.
+float classicCrownLobes(float3 worley)
+{
+    float shoulder = smoothstep(0.20, 0.66, worley.r);
+    float bud = 0.25 * (worley.g - 0.5);
+    float tip = 0.09 * smoothstep(0.28, 0.70, worley.g) * (worley.b - 0.5);
+    return saturate(worley.r + shoulder * (bud + tip));
+}
+
+CloudBodySample cloudBodyShape(float3 shapePosition, float h, float4 placement, float convection,
+                               float footprint)
 {
     CloudBodySample result = (CloudBodySample)0;
     // 配置と密度を一緒に曲げたあと、内部ノイズに従来の小さな傾きを加える。
     float noiseShear = CUMULUS_CLOUDS ? lerp(1, 0.55, convection) : 1;
-    shapePosition.xz += float2(h * h * 480.0, -h * 220.0) * noiseShear;
+    // The bulk downwind motion already comes from the weather. Ease off the
+    // fixed noise shear at the crown so each puff can keep a rounded tip.
+    float shearHeight = h;
+    if (!CUMULUS_CLOUDS)
+    {
+        float upper = max(h - 0.42, 0);
+        shearHeight -= 0.70 * convection * upper * upper / (upper + 0.24);
+    }
+    shapePosition.xz += float2(shearHeight * shearHeight * 480.0, -shearHeight * 220.0) * noiseShear;
     if (CUMULUS_CLOUDS)
         return cumulusCloudShape(shapePosition, h, placement, convection);
 
@@ -521,18 +547,31 @@ CloudBodySample cloudBodyShape(float3 shapePosition, float h, float4 placement, 
     float3 warp = BaseNoise.SampleLevel(LinearWrap, shapePosition * 0.00018 + 0.37, 1).gba - 0.5;
     shapePosition += warp * 340.0;
     float base = BaseNoise.SampleLevel(LinearWrap,
-                                      shapePosition * 0.000115 + float3(0.13, 0.27, 0.38), 0).r;
+                                       shapePosition * 0.000115 + float3(0.13, 0.27, 0.38), 0).r;
     // Worleyが最大値を取っても閾値に届かない点では、そのテクスチャを読む必要がない。
     float depth = max(placement.a - placement.b, 0.01);
     float localHeight = saturate((h - placement.b) / depth);
     float coreWeight = thermalCoreWeight(localHeight, depth, placement.r, convection);
     // 密度の補強は単調増加。細部が最大のときの値にも同じ関数を使えば、早期終了は安全。
+    float width = footprint * max(1, CloudShapeTuning.x);
+    // Preserve the large lobe silhouette. Modulate its shoulder gently, and
+    // blend back to the filtered parent as it gets smaller than a pixel.
+    float crown = 0.30 * convection * saturate(CloudShapeTuning.y)
+                  * smoothstep(0.20, 0.60, localHeight)
+                  * (1 - smoothstep(130, 320, width));
     float upperEnvelope = supportCloudInterior(saturate(base + 0.371), coreWeight);
     if (upperEnvelope * profile <= threshold)
         return result;
-    float3 billows = DetailNoise.SampleLevel(LinearWrap, shapePosition * 0.00075, 0).rgb;
+    // At the standard scale RGB have 333/167/83 m spacing. Filter the distance
+    // fields before extracting lobes. Filtering the binary cloud test would
+    // erase the smaller children abruptly at a mip boundary.
+    float lod = cloudDetailLod(width, 0.00075) * convection;
+    float3 billows = DetailNoise.SampleLevel(LinearWrap, shapePosition * 0.00075, lod).rgb;
     float cells = dot(billows, float3(0.55, 0.30, 0.15));
-
+    float lobes = classicCrownLobes(billows);
+    cells = lerp(cells, lobes, crown);
+    // Valleys lower the local top; a seed centre extends only as far as
+    // the mapped ceiling. Therefore the unmodified profile is an upper bound.
     float inset = depth * crownInset(localHeight, cells, convection);
     profile = bottom * (1 - smoothstep(crownStart, placement.a, h + inset));
     float envelope = saturate(base + (cells - 0.43) * 0.65);
@@ -626,7 +665,7 @@ void shapeDownwindCrown(inout BackgroundCloudSample result, inout float3 bodyPos
     }
 }
 
-BackgroundCloudSample unmixedCloudShape(float3 p, float h, out CloudWindMargin margin)
+BackgroundCloudSample unmixedCloudShape(float3 p, float h, float footprint, out CloudWindMargin margin)
 {
     margin = (CloudWindMargin)0;
     BackgroundCloudSample result = (BackgroundCloudSample)0;
@@ -645,19 +684,13 @@ BackgroundCloudSample unmixedCloudShape(float3 p, float h, out CloudWindMargin m
             shapeDownwindCrown(result, material, column, h, wind / max(speed, 0.0001),
                                convection * saturate(speed / 15), headPosition, headH, parent, margin);
 
-        result.body = cloudBodyShape(material, h, column, convection);
+        result.body = cloudBodyShape(material, h, column, convection, footprint);
         [branch]
         if (result.headWeight > 0 && result.headWeight > minimumDetailedBody(result.body, convection))
-            result.head = cloudBodyShape(headPosition, headH, parent, convection);
+            result.head = cloudBodyShape(headPosition, headH, parent, convection, footprint);
         result.density = max(result.body.density, result.head.density * result.headWeight);
     }
     return result;
-}
-
-float cloudDetailLod(float footprint, float frequency)
-{
-    // テクスチャ上の投影幅に合わせる。footprint=0は従来どおりミップ0。
-    return log2(max(1, footprint * frequency * CloudSampling.x * 0.65));
 }
 
 float detailCumulusCloud(CloudBodySample background, float footprint, float baseFray)
@@ -697,6 +730,11 @@ float detailCloudBody(CloudBodySample background, float footprint)
     float erosion = dot(lerp(1 - noise, noise.gbr, baseFray), float3(0.625, 0.25, 0.125));
     // 画素内で細部が平均化されるときは、低周波側のGで代用して別サンプルを省く。
     float fineBlend = smoothstep(22, 85, footprint);
+    // Repeat the attached-lobe construction on the 114/57/28 m bands at
+    // exposed tops. Convex blending keeps erosion in [0,1], as required by
+    // minimumDetailedBody(). Unresolved fine buds revert to filtered erosion.
+    float crowns = cumulusAmount() * smoothstep(0.20, 0.62, background.localHeight);
+    erosion = lerp(erosion, 1 - classicCrownLobes(noise), 0.28 * crowns * (1 - fineBlend));
     float fine = noise.g;
     [branch]
     if (fineBlend < 1)
@@ -727,10 +765,10 @@ float detailBackgroundCloud(BackgroundCloudSample background, float footprint = 
 
 // 風下の肩から曲線に沿って上流の雲体を参照し、運ばれた滴の消散を近似する。
 // 供給元は元の雲体だけなので、すでに運ばれた密度を再び足すことはない。
-BackgroundCloudSample backgroundCloudShape(float3 p, float h)
+BackgroundCloudSample backgroundCloudShape(float3 p, float h, float footprint)
 {
     CloudWindMargin margin;
-    BackgroundCloudSample cloud = unmixedCloudShape(p, h, margin);
+    BackgroundCloudSample cloud = unmixedCloudShape(p, h, footprint, margin);
     float mixing = margin.exposure * (1 - smoothstep(0.20, 0.78, cloud.density));
     [branch]
     if (mixing > 0)
@@ -761,9 +799,12 @@ BackgroundCloudSample backgroundCloudShape(float3 p, float h)
             float3 donorMaterial = source - float3(Wind.x, 0, Wind.y);
             float convection = cumulusAmount();
             bendConvectiveTop(donorMaterial, sourceH, convection);
+            float donorFootprint = max(1, 0.23 * travel);
+            if (!CUMULUS_CLOUDS)
+                donorFootprint = max(footprint, donorFootprint);
             CloudBodySample donor = cloudBodyShape(donorMaterial, sourceH,
-                                                   cloudPlacement(donorMaterial.xz), convection);
-            water = detailCloudBody(donor, max(1, 0.23 * travel));
+                                                   cloudPlacement(donorMaterial.xz), convection, donorFootprint);
+            water = detailCloudBody(donor, donorFootprint);
         }
         // 湿った空気中では雲水が長く残る。混合の重みの合計は1以下。
         cloud.dilution = 0.72 * mixing;
@@ -774,7 +815,7 @@ BackgroundCloudSample backgroundCloudShape(float3 p, float h)
     return cloud;
 }
 
-BackgroundCloudSample sampleBackgroundCloud(float3 p, float h, bool useCameraWarp = true)
+BackgroundCloudSample sampleBackgroundCloud(float3 p, float h, bool useCameraWarp = true, float footprint = 0)
 {
     // 日照で発達する肩だけに、移流する小さな3D変位を与える。輪郭、雲影、
     // 近景と遠景が同じ場所を読むので、房の細かな凹凸も視点に固定されない。
@@ -810,7 +851,7 @@ BackgroundCloudSample sampleBackgroundCloud(float3 p, float h, bool useCameraWar
             h = (altitude(p) - CloudLayer.x) / CloudLayer.y;
         }
     }
-    return backgroundCloudShape(p, h);
+    return backgroundCloudShape(p, h, footprint);
 }
 
 // 視線・太陽遮蔽・雲影に共通の背景雲海＋局所形状を返す。
@@ -820,7 +861,7 @@ float2 cloudDensitySample(float3 p, bool detail, float footprint = 0)
         return 0;
     float height = altitude(p);
     float h = (height - CloudLayer.x) / CloudLayer.y;
-    BackgroundCloudSample background = sampleBackgroundCloud(p, h);
+    BackgroundCloudSample background = sampleBackgroundCloud(p, h, true, footprint);
     float density = detail ? detailBackgroundCloud(background, footprint) : background.density;
     return compositeFormationDensity(p, height, h, detail, density * CloudLayer.w);
 }
@@ -834,6 +875,28 @@ float cloudExtinction()
 {
     // 密度が1のときの消散係数[1/m]。区間長を掛けると光学的厚さになる。
     return 0.006;
+}
+
+// Must match lightDensityY and integratedLightY in renderer.cpp. One optional
+// half-height level follows each normal grid in the same 3D resource.
+static const uint DENSITY_SLICES = 48;
+static const uint LIGHT_SLICES = 32;
+
+float lightGridHeight(uint layer, uint regularSlices, out bool horizon)
+{
+    horizon = layer >= regularSlices;
+    uint first = horizon ? regularSlices : 0;
+    uint count = horizon ? regularSlices / 2 : regularSlices;
+    return float(layer - first) / float(count - 1);
+}
+
+float lightGridSlice(float h, bool horizon, float regularSlices)
+{
+    // 高さ方向の両端は必ず各格子のテクセル中心。隣の格子を補間しない。
+    float count = horizon ? regularSlices * 0.5 : regularSlices;
+    float start = horizon ? regularSlices : 0;
+    float total = HorizonLightScale > 0 ? regularSlices * 1.5 : regularSlices;
+    return (start + saturate(h) * (count - 1) + 0.5) / total;
 }
 
 // The shared light field is only used with the sun above the horizon. Match the

@@ -123,7 +123,7 @@ struct Options
          clouds = true;
     bool automatic = false, vsync = true, debugLayer = false;
     bool weatherDemo = false, rain = true, lightning = true;
-    bool fullCloudLighting = false;
+    bool fullCloudLighting = false, cloudFastMarch = true;
     bool lightDensityGrid = true;
     bool packedCloudRepair = true;
     bool ssao = true, screenShadows = true, grassShadows = true;
@@ -131,6 +131,8 @@ struct Options
     bool textureCloudLayers = true;
     // 0: quality preset, 1: full, 2: half width/height, 4: quarter width/height.
     int cloudDivisor = 0;
+    // Zero uses the quality preset for generated volumes or the native DDS size.
+    UINT cloudBaseResolution = 0, cloudDetailResolution = 0;
     int checkerPhases = 0; // 0 selects the quality preset.
     std::string formationMode = "none";
     std::filesystem::path formationFile;
@@ -215,6 +217,7 @@ struct CloudShaderSet
 {
     ComPtr<ID3D11ComputeShader> mapCS, nearCloudCS, shadowCS, marchCS, densityCS, integralCS;
     CloudRepairShader repair;
+    bool supportsHorizonGrid = false;
 };
 
 struct ShaderSet
@@ -268,6 +271,7 @@ class Renderer
     void createDevice(HWND window);
     ShaderSet compileShaders();
     void initializeResources();
+    void updateCloudNoise();
     void makeTerrain();
     void makeShadowDepth(ComPtr<ID3D11DepthStencilView> &dsv,
                          ComPtr<ID3D11ShaderResourceView> &srv, UINT size = 2048);
@@ -407,6 +411,7 @@ class Renderer
         float mapSun = 0;
         CloudStyle style = CloudStyle::Classic;
     } lightDensitySource_;
+    bool horizonLightGrid_ = false;
     bool rebuildLightDensity_ = false;
     uint64_t lightDensityUpdates_ = 0;
     bool rebuildIntegratedLight_ = false;

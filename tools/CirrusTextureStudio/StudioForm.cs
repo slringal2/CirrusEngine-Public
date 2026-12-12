@@ -24,7 +24,8 @@ internal sealed class StudioForm : Form
     ];
 
     private readonly NumericUpDown seed = Number("シード", 0, int.MaxValue, 17, 0, 1);
-    private readonly ComboBox size = Choice("3D 解像度", 225, "32³", "64³", "128³");
+    private readonly ComboBox size = Choice("3D 解像度", 225, "32³", "64³", "128³",
+        "基本 128³ / 詳細 256³", "基本・詳細 256³");
     private readonly NumericUpDown density = Number("密度の補正", -0.25m, 0.25m, 0, 2, 0.02m);
     private readonly NumericUpDown coverage = Number("雲量の補正", -0.30m, 0.30m, 0, 2, 0.02m);
     private readonly ComboBox texture = Choice("テクスチャ", 181,
@@ -172,7 +173,9 @@ internal sealed class StudioForm : Form
 
     private async Task GenerateAsync()
     {
-        var settings = new GenerationSettings((int)seed.Value, 32 << size.SelectedIndex,
+        int detailSize = 32 << Math.Min(size.SelectedIndex, 3);
+        int baseSize = size.SelectedIndex == 3 ? 128 : detailSize;
+        var settings = new GenerationSettings((int)seed.Value, baseSize, detailSize,
             (float)density.Value, (float)coverage.Value);
         await RunWorkAsync("テクスチャを生成しています…", async cancellation =>
         {

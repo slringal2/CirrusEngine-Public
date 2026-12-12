@@ -102,6 +102,8 @@ cirrus::Options arguments()
             o.cloudTaa = false;
         else if (a == L"--classic-fast")
             o.classicFast = true;
+        else if (a == L"--cloud-fast-march" || a == L"--no-cloud-fast-march")
+            o.cloudFastMarch = a == L"--cloud-fast-march";
         else if (a == L"--cloud-style")
         {
             const auto style = next();
@@ -138,6 +140,14 @@ cirrus::Options arguments()
                 o.cloudDivisor = 4;
             else
                 throw std::runtime_error("Cloud buffer must be auto, full, half or quarter");
+        }
+        else if (a == L"--cloud-base-resolution" || a == L"--cloud-detail-resolution")
+        {
+            const auto size = next();
+            if (size != L"128" && size != L"256")
+                throw std::runtime_error("Cloud noise resolution must be 128 or 256");
+            auto &resolution = a == L"--cloud-base-resolution" ? o.cloudBaseResolution : o.cloudDetailResolution;
+            resolution = size == L"256" ? 256u : 128u;
         }
         else if (a == L"--shader-dir")
             o.shaderDirectory = next();
