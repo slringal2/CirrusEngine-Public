@@ -87,6 +87,8 @@ cbuffer Frame : register(b0)
     // xy: material-space XZ centre [m], z: reciprocal span [1/m], w: horizontal cell [m].
     float4 LightDensityRegion;
     float4 CloudMaskArea; // xy: 中心の世界XZ[m]、zw: 幅と奥行きの逆数。z=0で無効
+    // xy: 朝夕の遠景格子の移流座標中心[m]、z: 幅の逆数（無効時0）、w: 光学厚1セルのUV幅
+    float4 DawnLightRegion;
 };
 
 Texture3D<float4> BaseNoise : register(t0);
@@ -986,6 +988,11 @@ float lightGridHeight(uint layer, uint regularSlices, out bool horizon)
     uint first = horizon ? regularSlices : 0;
     uint count = horizon ? regularSlices / 2 : regularSlices;
     return float(layer - first) / float(count - 1);
+}
+
+float2 lightGridCenter(bool horizon)
+{
+    return horizon && DawnLightRegion.z > 0 ? DawnLightRegion.xy : LightDensityRegion.xy;
 }
 
 float lightGridSlice(float h, bool horizon, float regularSlices)

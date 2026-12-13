@@ -1,0 +1,455 @@
+{
+  "reference_commit": "f58e1eaa19e2f9c1f97c39541b41f4abf20cb12d",
+  "adapter": "NVIDIA GeForce RTX 5080",
+  "api": "Direct3D 11",
+  "configuration": "Release x64",
+  "weather": "sea",
+  "camera": "cloud-sea",
+  "dt_seconds": 0.016666666666666666,
+  "style": "Classic",
+  "texture_cloud_layers": false,
+  "checkerboard": true,
+  "cloud_buffer": "auto",
+  "timing": {
+    "quality": "High",
+    "warmup_frames": 120,
+    "camera_path": "cruise",
+    "sun_elevation": 2.8,
+    "sun_azimuth": 29,
+    "vsync": false,
+    "ui": true,
+    "measurement": "Windowed wall time including message pump, rendering and Present; excludes startup, 120 warmup frames and PNG capture",
+    "order": [
+      "before-after",
+      "after-before",
+      "before-after"
+    ],
+    "notes": "Matched frame counts via local benchmark stop condition. Shared desktop GPU. Wall time is independent of validation captures.",
+    "results": [
+      {
+        "width": 1920,
+        "height": 1080,
+        "measured_frames": 200,
+        "median_fps_increase_percent": 16.76,
+        "before": {
+          "median": {
+            "average_fps": 75.754942,
+            "mean_frame_ms": 13.200459,
+            "p95_frame_ms": 15.7111,
+            "p99_frame_ms": 16.8863
+          },
+          "runs": [
+            {
+              "average_fps": 75.754942,
+              "mean_frame_ms": 13.200459,
+              "p95_frame_ms": 15.7111,
+              "p99_frame_ms": 16.8863
+            },
+            {
+              "average_fps": 76.290933,
+              "mean_frame_ms": 13.107718,
+              "p95_frame_ms": 15.3859,
+              "p99_frame_ms": 16.7663
+            },
+            {
+              "average_fps": 73.666081,
+              "mean_frame_ms": 13.574768,
+              "p95_frame_ms": 15.9384,
+              "p99_frame_ms": 17.0136
+            }
+          ]
+        },
+        "after": {
+          "median": {
+            "average_fps": 88.450958,
+            "mean_frame_ms": 11.3057,
+            "p95_frame_ms": 13.4966,
+            "p99_frame_ms": 14.6356
+          },
+          "runs": [
+            {
+              "average_fps": 88.450958,
+              "mean_frame_ms": 11.3057,
+              "p95_frame_ms": 13.4966,
+              "p99_frame_ms": 15.0029
+            },
+            {
+              "average_fps": 88.651751,
+              "mean_frame_ms": 11.280093,
+              "p95_frame_ms": 13.3273,
+              "p99_frame_ms": 14.5255
+            },
+            {
+              "average_fps": 87.154712,
+              "mean_frame_ms": 11.473849,
+              "p95_frame_ms": 13.6971,
+              "p99_frame_ms": 14.6356
+            }
+          ]
+        }
+      },
+      {
+        "width": 3840,
+        "height": 2160,
+        "measured_frames": 96,
+        "median_fps_increase_percent": 21.88,
+        "before": {
+          "median": {
+            "average_fps": 26.23909,
+            "mean_frame_ms": 38.111078,
+            "p95_frame_ms": 51.1996,
+            "p99_frame_ms": 53.5883
+          },
+          "runs": [
+            {
+              "average_fps": 26.23909,
+              "mean_frame_ms": 38.111078,
+              "p95_frame_ms": 50.3607,
+              "p99_frame_ms": 53.3554
+            },
+            {
+              "average_fps": 26.010328,
+              "mean_frame_ms": 38.446267,
+              "p95_frame_ms": 51.8726,
+              "p99_frame_ms": 54.0434
+            },
+            {
+              "average_fps": 26.447366,
+              "mean_frame_ms": 37.810949,
+              "p95_frame_ms": 51.1996,
+              "p99_frame_ms": 53.5883
+            }
+          ]
+        },
+        "after": {
+          "median": {
+            "average_fps": 31.981497,
+            "mean_frame_ms": 31.26808,
+            "p95_frame_ms": 41.3708,
+            "p99_frame_ms": 43.106
+          },
+          "runs": [
+            {
+              "average_fps": 31.981497,
+              "mean_frame_ms": 31.26808,
+              "p95_frame_ms": 41.3708,
+              "p99_frame_ms": 43.106
+            },
+            {
+              "average_fps": 30.842023,
+              "mean_frame_ms": 32.423295,
+              "p95_frame_ms": 42.2107,
+              "p99_frame_ms": 44.9595
+            },
+            {
+              "average_fps": 32.386732,
+              "mean_frame_ms": 30.876842,
+              "p95_frame_ms": 40.8053,
+              "p99_frame_ms": 42.4972
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "quality": {
+    "notes": "One matched endpoint per case, no HUD. Absolute output RGB channel differences in 8-bit code values over the entire frame. signed_mean_rgb is after minus before. percent_pixels_mae_ge_10 uses the per-pixel mean of three absolute channel errors.",
+    "results": [
+      {
+        "width": 1920,
+        "height": 1080,
+        "quality": "High",
+        "frames": 216,
+        "sun_elevation": 2.8,
+        "sun_azimuth": 29.0,
+        "path": "cruise",
+        "dawn_light_grid_active": true,
+        "mae": 0.1138,
+        "p95": 1.0,
+        "p99": 2.0,
+        "p999": 7.0,
+        "max": 33,
+        "signed_mean_rgb": [
+          -0.1147,
+          -0.0714,
+          -0.0041
+        ],
+        "percent_pixels_mae_ge_10": 0.0117,
+        "transmittance_mean": [
+          0.290653,
+          0.290655
+        ]
+      },
+      {
+        "width": 3840,
+        "height": 2160,
+        "quality": "High",
+        "frames": 126,
+        "sun_elevation": 2.8,
+        "sun_azimuth": 29.0,
+        "path": "cruise",
+        "dawn_light_grid_active": true,
+        "mae": 0.1086,
+        "p95": 1.0,
+        "p99": 2.0,
+        "p999": 7.0,
+        "max": 37,
+        "signed_mean_rgb": [
+          -0.0995,
+          -0.0666,
+          -0.0069
+        ],
+        "percent_pixels_mae_ge_10": 0.0217,
+        "transmittance_mean": [
+          0.353929,
+          0.353929
+        ]
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "quality": "High",
+        "frames": 216,
+        "sun_elevation": 2.8,
+        "sun_azimuth": 29.0,
+        "path": "static",
+        "dawn_light_grid_active": true,
+        "mae": 0.1489,
+        "p95": 1.0,
+        "p99": 3.0,
+        "p999": 8.0,
+        "max": 36,
+        "signed_mean_rgb": [
+          -0.1,
+          -0.0718,
+          -0.0086
+        ],
+        "percent_pixels_mae_ge_10": 0.0229,
+        "transmittance_mean": [
+          0.395929,
+          0.39593
+        ]
+      },
+      {
+        "width": 3840,
+        "height": 2160,
+        "quality": "High",
+        "frames": 68,
+        "sun_elevation": 2.8,
+        "sun_azimuth": 29.0,
+        "path": "static",
+        "dawn_light_grid_active": true,
+        "mae": 0.1532,
+        "p95": 1.0,
+        "p99": 3.0,
+        "p999": 9.0,
+        "max": 40,
+        "signed_mean_rgb": [
+          -0.1037,
+          -0.0737,
+          -0.0088
+        ],
+        "percent_pixels_mae_ge_10": 0.0368,
+        "transmittance_mean": [
+          0.395956,
+          0.395957
+        ]
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "quality": "High",
+        "frames": 92,
+        "sun_elevation": 2.8,
+        "sun_azimuth": 3.0,
+        "path": "static",
+        "dawn_light_grid_active": true,
+        "mae": 0.2403,
+        "p95": 1.0,
+        "p99": 4.0,
+        "p999": 13.0,
+        "max": 49,
+        "signed_mean_rgb": [
+          -0.2354,
+          -0.1414,
+          -0.0021
+        ],
+        "percent_pixels_mae_ge_10": 0.102,
+        "transmittance_mean": [
+          0.395162,
+          0.395162
+        ]
+      },
+      {
+        "width": 1600,
+        "height": 900,
+        "quality": "High",
+        "frames": 72,
+        "sun_elevation": 2.1,
+        "sun_azimuth": 18.0,
+        "path": "cruise",
+        "dawn_light_grid_active": true,
+        "mae": 0.1991,
+        "p95": 1.0,
+        "p99": 3.0,
+        "p999": 9.0,
+        "max": 40,
+        "signed_mean_rgb": [
+          -0.1597,
+          -0.0917,
+          0.0097
+        ],
+        "percent_pixels_mae_ge_10": 0.0288,
+        "transmittance_mean": [
+          0.38215,
+          0.382157
+        ]
+      },
+      {
+        "width": 1600,
+        "height": 900,
+        "quality": "High",
+        "frames": 77,
+        "sun_elevation": 5.1,
+        "sun_azimuth": 129.0,
+        "path": "cruise",
+        "dawn_light_grid_active": true,
+        "mae": 0.0414,
+        "p95": 0.0,
+        "p99": 1.0,
+        "p999": 4.0,
+        "max": 18,
+        "signed_mean_rgb": [
+          -0.0485,
+          -0.023,
+          -0.0028
+        ],
+        "percent_pixels_mae_ge_10": 0.0,
+        "transmittance_mean": [
+          0.380582,
+          0.380583
+        ]
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "quality": "Medium",
+        "frames": 216,
+        "sun_elevation": 2.8,
+        "sun_azimuth": 29.0,
+        "path": "cruise",
+        "dawn_light_grid_active": true,
+        "mae": 0.0549,
+        "p95": 0.0,
+        "p99": 1.0,
+        "p999": 5.0,
+        "max": 29,
+        "signed_mean_rgb": [
+          -0.0536,
+          -0.0569,
+          -0.0225
+        ],
+        "percent_pixels_mae_ge_10": 0.0001,
+        "transmittance_mean": [
+          0.290643,
+          0.290646
+        ]
+      },
+      {
+        "width": 1600,
+        "height": 900,
+        "quality": "Low",
+        "frames": 77,
+        "sun_elevation": 2.8,
+        "sun_azimuth": 29.0,
+        "path": "cruise",
+        "dawn_light_grid_active": true,
+        "mae": 0.073,
+        "p95": 1.0,
+        "p99": 2.0,
+        "p999": 4.0,
+        "max": 15,
+        "signed_mean_rgb": [
+          -0.0713,
+          -0.0749,
+          -0.0318
+        ],
+        "percent_pixels_mae_ge_10": 0.0,
+        "transmittance_mean": [
+          0.380286,
+          0.380287
+        ]
+      },
+      {
+        "width": 1280,
+        "height": 720,
+        "quality": "High",
+        "frames": 60,
+        "sun_elevation": 1.9,
+        "sun_azimuth": 24.0,
+        "path": "cruise",
+        "dawn_light_grid_active": false,
+        "mae": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "p999": 0.0,
+        "max": 0,
+        "signed_mean_rgb": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "percent_pixels_mae_ge_10": 0.0,
+        "transmittance_mean": [
+          0.385153,
+          0.385153
+        ]
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "quality": "High",
+        "frames": 80,
+        "sun_elevation": 17.0,
+        "sun_azimuth": 65.0,
+        "path": "static",
+        "dawn_light_grid_active": false,
+        "mae": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "p999": 0.0,
+        "max": 0,
+        "signed_mean_rgb": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "percent_pixels_mae_ge_10": 0.0,
+        "transmittance_mean": [
+          0.402885,
+          0.402885
+        ]
+      }
+    ]
+  },
+  "regression": {
+    "flight": {
+      "light_density_grid_updates": 2,
+      "horizon_density_updates": 1,
+      "integrated_light_updates": 2,
+      "horizon_light_updates": 1
+    },
+    "clock": {
+      "light_density_grid_updates": 1,
+      "horizon_density_updates": 1,
+      "integrated_light_updates": 2,
+      "horizon_light_updates": 2
+    },
+    "wind": {
+      "light_density_grid_updates": 2,
+      "horizon_density_updates": 2,
+      "integrated_light_updates": 2,
+      "horizon_light_updates": 2
+    }
+  }
+}

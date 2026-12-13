@@ -22,7 +22,7 @@ void IntegratedLightCS(uint3 id : SV_DispatchThreadID)
     float h = lightGridHeight(id.y, LIGHT_SLICES, horizon);
     float invSpan = LightDensityRegion.z * (horizon ? HorizonLightScale : 1);
     float height = CloudLayer.x + h * CloudLayer.y;
-    float2 xz = LightDensityRegion.xy + Wind.xy + (uv - 0.5) / invSpan;
+    float2 xz = lightGridCenter(horizon) + Wind.xy + (uv - 0.5) / invSpan;
     float2 radial = xz - planetCenter().xz;
     float r = PLANET_RADIUS + height;
     float y = height - dot(radial, radial) / (r + sqrt(max(0, r * r - dot(radial, radial))));

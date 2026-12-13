@@ -43,7 +43,11 @@ try {
         @{name='sea-cruise';args=@('--weather','sea','--camera','cloud-sea','--camera-path','cruise','--no-texture-cloud-layers','--sun-elevation','17','--sun-azimuth','65','--frames','180')},
         @{name='sea-dawn';args=$seaDawnScene},
         @{name='sea-dawn-reference';args=$seaDawnScene + @('--no-cloud-fast-march')},
-        @{name='sea-dawn-flight';args=$seaDawnScene + @('--camera-path','cruise','--tile-cloud-repair','--frames','96')},
+        @{name='sea-dawn-flight';args=$seaDawnScene + @('--camera-path','cruise','--tile-cloud-repair','--frames','144')},
+        @{name='sea-dawn-wind';args=$seaDawnScene + @('--fixed-dt','0.1','--frames','110')},
+        @{name='sea-dawn-clock';args=$seaScene + @('--time','5.33','--day-seconds','600','--frames','60')},
+        @{name='sea-dawn-grazing';args=$seaScene + @('--sun-elevation','1.9','--sun-azimuth','29')},
+        @{name='sea-dawn-no-grid';args=$seaDawnScene + @('--no-light-density-grid')},
         @{name='sea-dawn-mask';args=$seaDawnScene + @('--cloud-mask',$maskFile,'--cloud-mask-area','0','0','400000','400000')},
         @{name='sea-dawn-inside';args=$seaDawnScene + @('--camera','inside')},
         @{name='sea-dawn-zero';args=$seaDawnScene + @('--cloud-sea-blend','0')},
@@ -180,6 +184,40 @@ try {
         !$dawnInside.near_cloud_voxels.active -or $dawnMasked.cloud_transmittance.min -lt 0.999) {
         throw 'Dawn shader selection ignored the light, mask, reference setting or near volume'
     }
+    # The shader also works without the atlas. Require both gates at 2.8 degrees,
+    # and keep direct lighting below the minimum angle or with the atlas disabled.
+    foreach ($entry in @('sea-dawn','sea-dawn-flight','sea-dawn-clock')) {
+        $opt = $cirrusReports[$entry].cloud_optimization
+        if (!$opt.dawn_light_grid_active -or !$opt.horizon_light_grid_active -or
+            $opt.horizon_density_updates -lt 1 -or $opt.horizon_light_updates -lt 1) {
+            throw ('Missing dawn optical depths in ' + $entry)
+        }
+    }
+    foreach ($entry in @('sea-dawn-grazing','sea-dawn-no-grid')) {
+        $opt = $cirrusReports[$entry].cloud_optimization
+        if (!$opt.dawn_sea_active -or $opt.light_density_grid_active -or
+            $opt.dawn_light_grid_active -or $opt.horizon_light_updates -ne 0) {
+            throw ('Invalid dawn grid fallback in ' + $entry)
+        }
+    }
+    foreach ($entry in @('sea-dawn-reference','sea-cruise','sea-dawn-mask','sea-dawn-inside')) {
+        if ($cirrusReports[$entry].cloud_optimization.dawn_light_grid_active) {
+            throw ('Dawn grid should be disabled in ' + $entry)
+        }
+    }
+    # Cruise crosses a local snap boundary. A change in sun direction alone
+    # updates the optical depths without recomputing the underlying density.
+    $flightGrid = $dawnFlight.cloud_optimization
+    $clockGrid = $cirrusReports['sea-dawn-clock'].cloud_optimization
+    $windGrid = $cirrusReports['sea-dawn-wind'].cloud_optimization
+    # The cruise passes through signed zero once in X and crosses one real
+    # boundary in Z. Only the latter needs a local rebuild. Wind exceeds 160 m.
+    if ($flightGrid.horizon_density_updates -ne 1 -or $flightGrid.light_density_grid_updates -ne 2 -or
+        $flightGrid.horizon_light_updates -ne 1 -or $flightGrid.integrated_light_updates -ne 2 -or
+        $windGrid.horizon_density_updates -lt 2 -or $windGrid.horizon_light_updates -lt 2 -or
+        $clockGrid.horizon_light_updates -le $clockGrid.horizon_density_updates) {
+        throw 'Dawn grid invalidation did not separate local motion, density and sunlight'
+    }
     if ($dawnFlight.cloud_reconstruction.repair_mode -ne 'tile' -or
         $dawnFlight.cloud_reconstruction.full_refresh_frames -ne 1 -or
         $dawnFlight.cloud_reconstruction.history_pixels -le 0 -or $dawnFlight.cloud_reconstruction.repair_pixels -le 0) {
@@ -189,6 +227,29 @@ try {
         [Math]::Abs($seaDawn.cloud_transmittance.mean - $dawnReference.cloud_transmittance.mean) -gt 0.00001 -or
         [Math]::Abs($seaDawn.shadow_transmittance.mean - $dawnReference.shadow_transmittance.mean) -gt 0.00001) {
         throw 'Dawn specialization changed the solar sample budget or transmittance'
+    }
+    # Transmittance alone will not catch over-darkening from sun-depth interpolation.
+    # Sample RGB on a sparse lattice independent of the four checkerboard phases.
+    $dawnBitmaps = @()
+    try {
+        foreach ($file in @('sea-dawn.png','sea-dawn-reference.png')) {
+            $dawnBitmaps += [System.Drawing.Bitmap]::new((Join-Path $cirrusOutput $file))
+        }
+        $rgbError = 0.0
+        $channels = 0
+        for ($y = 3; $y -lt $dawnBitmaps[0].Height; $y += 7) {
+            for ($x = 3; $x -lt $dawnBitmaps[0].Width; $x += 7) {
+                $a = $dawnBitmaps[0].GetPixel($x,$y)
+                $b = $dawnBitmaps[1].GetPixel($x,$y)
+                $rgbError += [Math]::Abs([int]$a.R - $b.R) + [Math]::Abs([int]$a.G - $b.G) + [Math]::Abs([int]$a.B - $b.B)
+                $channels += 3
+            }
+        }
+        if ($rgbError / $channels -gt 1.0) {
+            throw ('Dawn mean absolute RGB error above 1/255: ' + ($rgbError / $channels))
+        }
+    } finally {
+        foreach ($bitmap in $dawnBitmaps) { $bitmap.Dispose() }
     }
     if ($seaFlight.cloud_settings.deck_daylight -ne 1 -or $seaDawn.cloud_settings.deck_daylight -ne 0 -or
         $cirrusReports['cloud-half'].cloud_settings.deck_daylight -ne 0) {

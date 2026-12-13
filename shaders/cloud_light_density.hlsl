@@ -15,7 +15,7 @@ void LightDensityCS(uint3 id : SV_DispatchThreadID)
     bool horizon;
     float h = lightGridHeight(id.y, DENSITY_SLICES, horizon);
     float scale = horizon ? HorizonLightScale : 1;
-    float2 xz = LightDensityRegion.xy + Wind.xy
+    float2 xz = lightGridCenter(horizon) + Wind.xy
                 + ((id.xz + 0.5) / float2(size.xz) - 0.5) / (LightDensityRegion.z * scale);
     float height = CloudLayer.x + h * CloudLayer.y;
     // Match the actual atmospheric shell, including the camera-centred exploration chart.

@@ -498,6 +498,10 @@ ShaderSet Renderer::compileShaders()
             auto *frame = layoutInfo->GetConstantBufferByName("Frame");
             style.supportsHorizonGrid = SUCCEEDED(frame->GetVariableByName("HorizonLightScale")->GetDesc(&scale))
                                         && (scale.uFlags & D3D_SVF_USED) != 0;
+            // An earlier --shader-dir has no independent origin for the dawn volume.
+            D3D11_SHADER_VARIABLE_DESC dawn{};
+            style.supportsDawnGrid = SUCCEEDED(frame->GetVariableByName("DawnLightRegion")->GetDesc(&dawn))
+                                     && (dawn.uFlags & D3D_SVF_USED) != 0;
         }
     };
     auto cumulusBuild = std::async(std::launch::async, compileStyle, CloudStyle::Cumulus);
@@ -1415,6 +1419,9 @@ void Renderer::updateCloudOcclusion(bool shareLighting, const XMFLOAT4 &previous
 void Renderer::updateLightDensity(bool shareLighting)
 {
     constants_.lightDensityRegion = {};
+    constants_.dawnLightRegion = {};
+    rebuildHorizonDensity_ = false;
+    rebuildHorizonLight_ = false;
     rebuildLightDensity_ = false;
     rebuildIntegratedLight_ = false;
     const auto &shader = shaders_.cloudStyles[static_cast<size_t>(options_.cloudStyle)];
@@ -1426,9 +1433,11 @@ void Renderer::updateLightDensity(bool shareLighting)
 
     // 遠景は水平方向に 8/3 倍の範囲。密度格子と積分格子をそれぞれ1回の
     // Dispatchで更新し、太陽だけが動いた場合は密度の再計算を避ける。
-    const bool horizon = shader.supportsHorizonGrid && options_.cloudFastMarch
+    const bool dawnGrid = dawnSeaActive_ && shader.supportsDawnGrid && shader.supportsHorizonGrid;
+    const bool dayGrid = shader.supportsHorizonGrid && options_.cloudFastMarch
                          && options_.cloudStyle == CloudStyle::Classic && constants_.sunDirection.y > 0.14f
                          && constants_.nearCloudParams.x == 0 && constants_.nearCloudParams.y == 0;
+    const bool horizon = dayGrid || dawnGrid;
     constants_.cloudShapeTuning.w = horizon ? 3.0f / 8.0f : 0;
     if (!lightDensity_.srv || horizon != horizonLightGrid_)
     {
@@ -1448,6 +1457,15 @@ void Renderer::updateLightDensity(bool shareLighting)
     const auto &wind = constants_.wind;
     const XMFLOAT4 region{std::round((p.x - wind.x) / snap) * snap,
                           std::round((p.z - wind.y) / snap) * snap, 1 / span, cell};
+    if (dawnGrid)
+    {
+        // 遠景は10.24 km単位で移す。密度24セル、光学厚16セルちょうどの距離。
+        // 近い格子だけが動いたとき、遠景は移流座標上の同じ位置を使い続けられる。
+        constexpr float farSnap = 4 * snap;
+        constants_.dawnLightRegion = {std::round((p.x - wind.x) / farSnap) * farSnap,
+                                      std::round((p.z - wind.y) / farSnap) * farSnap,
+                                      constants_.cloudShapeTuning.w / span, 1.0f / integratedLightXZ};
+    }
     const XMFLOAT2 direction{constants_.weatherEffects.y, constants_.weatherEffects.z};
     // Cumulus は被覆率、Classic の雲海は内部の房だけが日射で変わる。
     // 朝夕と日中の定常域では、太陽が動いても密度格子を再利用できる。
@@ -1455,8 +1473,14 @@ void Renderer::updateLightDensity(bool shareLighting)
                              ? std::clamp(constants_.sunDirection.y, -0.08f, 0.45f)
                              : constants_.atmosphere.w;
     auto &source = lightDensitySource_;
-    rebuildLightDensity_ =
-        std::memcmp(&region, &source.region, sizeof(region)) != 0 || source.style != options_.cloudStyle
+    // round の -0 と +0 は同じ格子。原点を通過しただけでは更新しない。
+    const auto regionChanged = [](const XMFLOAT4 &a, const XMFLOAT4 &b) {
+        return a.x != b.x || a.y != b.y || a.z != b.z || a.w != b.w;
+    };
+    const bool moved = regionChanged(region, source.region);
+    const bool refreshDensity =
+        source.region.w == 0 || (!dawnGrid && moved) || source.style != options_.cloudStyle
+        || regionChanged(constants_.dawnLightRegion, source.dawnRegion)
         || std::memcmp(&constants_.cloudLayer, &source.layer, sizeof(source.layer)) != 0
         || constants_.cloudShapeTuning.x != source.shape.x || constants_.cloudShapeTuning.y != source.shape.y
         || std::memcmp(&constants_.weather, &source.weather, sizeof(source.weather)) != 0
@@ -1465,9 +1489,14 @@ void Renderer::updateLightDensity(bool shareLighting)
         || std::abs(wind.x - source.wind.x) > cell || std::abs(wind.y - source.wind.y) > cell
         || std::abs(wind.z - source.wind.z) > 6
         || (world_ && (std::abs(p.x - source.cameraXZ.x) > 512 || std::abs(p.z - source.cameraXZ.y) > 512));
-    if (rebuildLightDensity_)
+    rebuildLightDensity_ = refreshDensity || moved;
+    rebuildHorizonDensity_ = horizon && refreshDensity;
+    // 局所更新では、遠景の風・太陽・カメラ移動の累積誤差をリセットしない。
+    if (refreshDensity)
         source = {region, constants_.cloudLayer, constants_.weather, constants_.cloudShapeTuning,
-                  wind, direction, {p.x, p.z}, mapSun, options_.cloudStyle};
+                  wind, direction, {p.x, p.z}, mapSun, options_.cloudStyle, constants_.dawnLightRegion};
+    else if (moved)
+        source.region = region;
     const auto &sun = constants_.sunDirection;
     float dx = sun.x - integratedLightSun_.x, dy = sun.y - integratedLightSun_.y;
     float dz = sun.z - integratedLightSun_.z;
@@ -1475,11 +1504,13 @@ void Renderer::updateLightDensity(bool shareLighting)
     // マスクは地面に固定。風が密度格子の1/10セル分動いたら照明だけ積分し直す。
     const bool maskMoved = cloudMask_.texture && (std::abs(wind.x - integratedLightWind_.x) > cell * 0.1f
                                           || std::abs(wind.y - integratedLightWind_.y) > cell * 0.1f);
-    rebuildIntegratedLight_ = rebuildLightDensity_ || maskMoved
+    const bool refreshLight = refreshDensity || maskMoved
                               || dx * dx + dy * dy + dz * dz > 0.000025f
                               || integratedLightSteps_ != constants_.renderSize.w
                               || integratedLightTop_ != constants_.formationLayer.y;
-    if (rebuildIntegratedLight_)
+    rebuildIntegratedLight_ = refreshLight || moved;
+    rebuildHorizonLight_ = horizon && refreshLight;
+    if (refreshLight)
     {
         integratedLightSun_ = sun;
         integratedLightWind_ = {wind.x, wind.y};
@@ -1809,6 +1840,7 @@ void Renderer::updateConstants()
     constants_.worldRendering = {world_ ? 1.0f : 0.0f, localShadows ? 1.0f : 0.0f,
                                  options_.timeOfDay >= 0 ? 1.0f : 0.0f, cloudSeaBlend()};
     updateCloudOcclusion(shareLighting, previousSun);
+    dawnSeaActive_ = canUseDawnSea();
     updateLightDensity(shareLighting);
     D3D11_MAPPED_SUBRESOURCE mapped{};
     require(context_->Map(frameBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped),
@@ -2104,7 +2136,6 @@ void Renderer::frame(double dt, bool focused)
 
     const auto &cloudShaders = shaders_.cloudStyles[static_cast<size_t>(options_.cloudStyle)];
     const bool fast = fastClassic();
-    dawnSeaActive_ = canUseDawnSea();
     auto *march = fast ? shaders_.fastClassicMarchCS.Get() : cloudShaders.marchCS.Get();
     auto *temporal = fast ? shaders_.fastClassicTemporalCS.Get() : shaders_.temporalCS.Get();
     const auto *repairShaders = fast ? &shaders_.fastClassicRepair : &cloudShaders.repair;
@@ -2182,19 +2213,24 @@ void Renderer::frame(double dt, bool focused)
     {
         input = resources();
         input[lightDensitySlot] = nullptr;
-        const int slices = lightDensityY + (horizonLightGrid_ ? horizonDensityY : 0);
+        // Yの前半だけをDispatchすれば、同じ3Dテクスチャ内で遠景の値は残る。
+        const int slices = lightDensityY + (rebuildHorizonDensity_ ? horizonDensityY : 0);
         compute(cloudShaders.densityCS.Get(), lightDensityXZ / 4, slices / 4, lightDensityXZ / 4,
                 {lightDensity_.uav.Get()}, input);
         ++lightDensityUpdates_;
+        if (rebuildHorizonDensity_)
+            ++horizonDensityUpdates_;
     }
     if (rebuildIntegratedLight_)
     {
         input = resources();
         input[lightDensitySlot] = lightDensity_.srv.Get();
-        const int slices = integratedLightY + (horizonLightGrid_ ? horizonLightY : 0);
+        const int slices = integratedLightY + (rebuildHorizonLight_ ? horizonLightY : 0);
         compute(cloudShaders.integralCS.Get(), integratedLightXZ / 4, slices / 4,
                 integratedLightXZ / 4, {integratedLight_.uav.Get()}, input);
         ++integratedLightUpdates_;
+        if (rebuildHorizonLight_)
+            ++horizonLightUpdates_;
     }
     if (constants_.nearCloudParams.x > 0)
     {
@@ -3419,6 +3455,9 @@ std::string Renderer::diagnostics()
         << ", \"horizon_light_grid_active\": " << (constants_.cloudShapeTuning.w > 0 ? "true" : "false")
         << ", \"light_density_grid_updates\": " << lightDensityUpdates_
         << ", \"integrated_light_updates\": " << integratedLightUpdates_
+        << ", \"dawn_light_grid_active\": " << (constants_.dawnLightRegion.z > 0 ? "true" : "false")
+        << ", \"horizon_density_updates\": " << horizonDensityUpdates_
+        << ", \"horizon_light_updates\": " << horizonLightUpdates_
         << ", \"shadow_updates\": " << shadowUpdates_
         << ", \"atmosphere_updates\": " << atmosphereUpdates_
         << ", \"shadow_age_seconds\": " << constants_.cloudPerformance.w << "},\n";

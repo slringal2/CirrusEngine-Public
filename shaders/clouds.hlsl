@@ -955,7 +955,14 @@ CloudRayResult traceCloudRay(uint2 pixel)
             }
             else
             {
-                cachedTau = lightOpticalDepth(p, density, cachedFalloff, fastLighting);
+#if CIRRUS_DAWN_SEA
+                // 共有できたのは太陽光だけ。天空光を格子から取った扱いにはしない。
+                // 主描画と履歴修復の両方がこの経路を使う。
+                [branch]
+                if (!dawnSolarDepth(IntegratedLight, p, backgroundHeight, density, mu, t,
+                                    accumulated.transmittance, cachedTau))
+#endif
+                    cachedTau = lightOpticalDepth(p, density, cachedFalloff, fastLighting);
                 if (!CUMULUS_CLOUDS)
                     cachedSkyVisibility = classicSkyVisibility(p, density);
             }

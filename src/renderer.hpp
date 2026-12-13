@@ -194,7 +194,7 @@ struct FrameData
     std::array<DirectX::XMFLOAT4, textureCloudLayerCount> textureCloudMaps;
     DirectX::XMFLOAT4 textureCloudRegions;
     DirectX::XMFLOAT4 lightDensityRegion;
-    DirectX::XMFLOAT4 cloudMaskArea;
+    DirectX::XMFLOAT4 cloudMaskArea, dawnLightRegion;
 };
 
 static_assert(sizeof(FrameData) % 16 == 0, "D3D11 constant buffer alignment");
@@ -223,7 +223,7 @@ struct CloudShaderSet
 {
     ComPtr<ID3D11ComputeShader> mapCS, nearCloudCS, shadowCS, marchCS, densityCS, integralCS;
     CloudRepairShader repair;
-    bool supportsHorizonGrid = false;
+    bool supportsHorizonGrid = false, supportsDawnGrid = false;
 };
 
 struct ShaderSet
@@ -422,9 +422,12 @@ class Renderer
         DirectX::XMFLOAT2 windDirection{}, cameraXZ{};
         float mapSun = 0;
         CloudStyle style = CloudStyle::Classic;
+        DirectX::XMFLOAT4 dawnRegion{};
     } lightDensitySource_;
     bool dawnSeaActive_ = false;
     bool horizonLightGrid_ = false;
+    bool rebuildHorizonDensity_ = false, rebuildHorizonLight_ = false;
+    uint64_t horizonDensityUpdates_ = 0, horizonLightUpdates_ = 0;
     bool rebuildLightDensity_ = false;
     uint64_t lightDensityUpdates_ = 0;
     bool rebuildIntegratedLight_ = false;
