@@ -13,6 +13,7 @@ enum class WeatherKind
     Overcast,
     Rain,
     Storm,
+    CloudSea,
     Count
 };
 
@@ -30,6 +31,8 @@ struct WeatherState
     float fogDensity = 0.000015f;
     float windX = 13.0f;
     float windZ = 6.0f;
+    // 下層が連続する層積雲への補間率。通常の天候では0。
+    float cloudDeck = 0.0f;
 };
 
 struct WindOffset

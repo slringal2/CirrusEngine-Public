@@ -164,6 +164,42 @@ float2 cloudHeightThreshold(float h, float type)
                 float2(lower, upper));
 }
 
+// 同じ雲頂の式を周囲でも評価し、配置マップ生成時だけ斜面の強さを求める。
+// テクスチャを整数周期で参照するため、境界をまたぐ中心差分も連続する。
+float deckCeiling(float2 uv)
+{
+    float4 regional = WeatherMap.SampleLevel(LinearWrap, uv, 0);
+    float2 drift = CloudDisplacement.SampleLevel(LinearWrap, uv, 0) - 0.5;
+    float2 q = uv + drift * 0.048;
+    // 初期の風 (16, 8) にほぼ沿う整数係数。短軸方向を細かくして列を作る。
+    float2 rolls = float2(3 * q.x + q.y, 9 * q.y - 4 * q.x);
+    float wave = WeatherMap.SampleLevel(LinearWrap, rolls, 0).r;
+    float4 cells = WeatherMap.SampleLevel(LinearWrap,
+        2 * q + float2(0.27, 0.63), 0);
+    float2 edge = CloudDisplacement.SampleLevel(LinearWrap, 3 * q, 0) - 0.5;
+    float2 lobeUv = 10 * q + 0.17 * edge;
+    float3 lobes = BaseNoise.SampleLevel(LinearWrap, float3(lobeUv.x, 0.61, lobeUv.y), 0).gba;
+    float bubble = WeatherMap.SampleLevel(LinearWrap,
+        3 * (uv + 0.027 * drift) + 0.042 * edge + float2(0.52, 0.53), 0).a;
+
+    // 広い層は風に沿った波。上昇域だけに大小の丸い房をまとめて重ねる。
+    float bank = 0.45 + 0.17 * (regional.r - 0.5) + 0.32 * (wave - 0.5);
+    // WeatherMap.a は房の中心で1、外で0。異なる周期を重ねて
+    // 大きな塊とその肩を作り、局所的な上昇が強い場所に小さい頂を置く。
+    float head = smoothstep(0.15, 0.97, regional.a);
+    float shoulder = smoothstep(0.10, 0.93, cells.a);
+    float group = saturate(0.45 * head + 0.56 * shoulder + 0.28 * wave);
+    float lift = (0.08 * head + 0.12 * shoulder) * (0.6 + 0.7 * cells.g);
+    float buds = dot(lobes, float3(0.67, 0.26, 0.07));
+    float dome = smoothstep(0.28, 0.77, buds) * (0.09 + 0.18 * group);
+    float cap = sqrt(saturate(bubble)) * smoothstep(0.28, 0.72, group) * 0.38;
+    float ceiling = bank + lift + max(dome, cap) + 0.58 * min(dome, cap);
+    // 最高高度で切り落とすと水平な蓋が生じる。上端の近くで傾きを滑らかに弱める。
+    float excess = max(ceiling - 0.86, 0);
+    ceiling = min(ceiling, 0.86) + excess * 0.14 / (0.14 + excess);
+    return max(ceiling, 0.33);
+}
+
 // Bauer (SIGGRAPH 2019), slides 14–18. 雲配置と高度形状は天候が変わったときに焼く。
 [numthreads(8, 8, 1)]
 void CloudMapCS(uint3 id : SV_DispatchThreadID)
@@ -215,6 +251,28 @@ void CloudMapCS(uint3 id : SV_DispatchThreadID)
         if (CUMULUS_CLOUDS)
             organized *= lerp(0.46, 1, smoothstep(0.015, 0.47, core));
         coverage = lerp(coverage, organized, convection);
+    }
+
+    // 雲海は下の層をつなぎ、上面だけに風で伸びた波と散在する上昇域を作る。
+    // 変位を加える前の座標はすべて整数周期。65.536 km の境界で同じ柱に戻る。
+    float deck = Atmosphere.y;
+    if (deck > 0)
+    {
+        float ceiling = deckCeiling(uv);
+        heightBounds.y = lerp(heightBounds.y, ceiling, deck);
+        float2 sheet = saturate(CloudLayer.z + (mask - 0.5) * 0.10);
+        coverage = lerp(coverage, sheet, deck);
+        // Classic は被覆率にRだけを使う。雲海では空いたGへ、発達した頂と
+        // その輪郭の重みを保存。Cumulus は従来どおり上層の被覆率を使う。
+        if (!CUMULUS_CLOUDS)
+        {
+            float2 dx = float2(1.0 / w, 0), dz = float2(0, 1.0 / h);
+            float2 slope = float2(deckCeiling(uv + dx) - deckCeiling(uv - dx),
+                                  deckCeiling(uv + dz) - deckCeiling(uv - dz));
+            float crest = smoothstep(0.60, 0.88, ceiling);
+            float rim = smoothstep(0.064, 0.245, length(slope));
+            coverage.g = max(crest, 0.90 * rim);
+        }
     }
     CloudMapOutput[id.xy] = float4(coverage * cloudCoverageFade(), heightBounds);
 

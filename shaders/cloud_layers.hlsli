@@ -195,7 +195,7 @@ float textureCloudExtinction(float3 p, float height, int layerIndex, float footp
             float2 column = textureCloudColumn(texel, layerIndex);
             h = (h - column.x) / column.y;
             float density = regionalCloudDensity(texel.r * texel.a, region);
-            extinction = layer.z * density * saturate(1 - h * h) / column.y;
+            extinction = layer.z * density * saturate(1 - h * h) / column.y * cloudMaskAt(p.xz);
         }
     }
     return extinction;
@@ -298,7 +298,9 @@ float textureCloudOpticalDepth(float3 origin, float3 ray, float4 hit, float scal
     {
         float end = hit.y + (step + 1) * stepLength;
         float h1 = (altitude(origin + ray * end) - layer.x) / layer.y;
-        float2 advectedXZ = origin.xz + ray.xz * (end - 0.5 * stepLength) - Wind.xy;
+        // 斜めの光路は途中で晴れ間を横切る。各区間の中点で世界固定のマスクを読む。
+        float2 worldXZ = origin.xz + ray.xz * (end - 0.5 * stepLength);
+        float2 advectedXZ = worldXZ - Wind.xy;
         [branch]
         if (longRegionPath)
         {
@@ -321,7 +323,7 @@ float textureCloudOpticalDepth(float3 origin, float3 ray, float4 hit, float scal
         float b = (h1 - column.x) / column.y;
         float meanDensity = meanCloudProfile(a, b);
         float density = regionalCloudDensity(texel.r * texel.a, region);
-        tau += stepLength * layer.z * density * meanDensity / column.y;
+        tau += stepLength * layer.z * density * meanDensity / column.y * cloudMaskAt(worldXZ);
         h0 = h1;
     }
     return min(16, tau);

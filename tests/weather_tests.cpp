@@ -17,8 +17,25 @@ int main()
             std::cerr << label << '\n';
         }
     };
-    for (int from = 0; from < 5; ++from)
-        for (int to = 0; to < 5; ++to)
+    const auto sea = parseWeather("sea");
+    check(sea == WeatherKind::CloudSea && weatherName(sea) == "Cloud sea", "Sea preset");
+    const auto sheet = preset(sea);
+    check(sheet.cloudDeck == 1 && sheet.precipitation == 0 && sheet.cloudType <= 0.38f,
+          "Cloud sea is a dry, non-convective deck");
+    WeatherSystem cruise(sea);
+    cruise.transitionTo(WeatherKind::Clear, 4);
+    cruise.update(2);
+    check(std::abs(cruise.state().cloudDeck - 0.5f) < 1e-5f, "Deck fades continuously");
+    cruise.transitionTo(sea, 1);
+    cruise.update(1);
+    check(cruise.state().cloudDeck == 1, "Interrupted deck transition");
+    auto badDeck = sheet;
+    badDeck.cloudDeck = 1.1f;
+    check(!valid(badDeck), "Reject invalid deck weight");
+
+    constexpr int count = static_cast<int>(WeatherKind::Count);
+    for (int from = 0; from < count; ++from)
+        for (int to = 0; to < count; ++to)
         {
             WeatherSystem w(static_cast<WeatherKind>(from));
             const auto start = w.state();
@@ -34,6 +51,8 @@ int main()
                   "Transition reaches coverage target");
             check(std::abs(w.state().cloudBase - end.cloudBase) < 0.01f,
                   "Transition reaches altitude target");
+            check(std::abs(w.state().cloudDeck - end.cloudDeck) < 1e-5f,
+                  "Transition reaches cloud deck target");
             const auto interrupted = w.state();
             const auto drift = w.wind();
             w.transitionTo(WeatherKind::Storm, 8);

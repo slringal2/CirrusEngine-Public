@@ -33,7 +33,10 @@ void IntegratedLightCS(uint3 id : SV_DispatchThreadID)
     float skyDensity = densities.x / 9
         + 0.512485826 * densityAt(uv, h + 0.355051026 * up / CloudLayer.y, horizon).y
         + 0.376403063 * densityAt(uv, h + 0.844948974 * up / CloudLayer.y, horizon).y;
-    float tauSky = skyDensity * up * cloudExtinction() * 0.6;
+    // 密度格子は風と動く。固定マスクは照明の積分時に掛け、密度の再生成を避ける。
+    // 鉛直方向の3点は同じXZを通るので1回の参照でよい。
+    float mask = cloudMaskAt(xz);
+    float tauSky = skyDensity * up * cloudExtinction() * 0.6 * mask;
 
     // Fixed-density texture lookups only. Never clamp light that leaves the atlas to
     // its last column. Mark such a result unusable unless its light is already extinguished.
@@ -58,8 +61,8 @@ void IntegratedLightCS(uint3 id : SV_DispatchThreadID)
         float2 lightDensity = densityAt(lightUv, lightH, horizon);
         float density = CUMULUS_CLOUDS ? lightDensity.x
                          : lerp(lightDensity.x, lightDensity.y, smoothstep(890, 1165, d));
-        tau += density * ds * cloudExtinction();
+        tau += density * ds * cloudExtinction() * cloudMaskAt(xz + SunDirection.xz * d);
     }
     float bounded = min(tau, 20);
-    IntegratedLightOutput[id] = float4(bounded, tauSky, densities.x, bounded * bounded + momentBias);
+    IntegratedLightOutput[id] = float4(bounded, tauSky, densities.x * mask, bounded * bounded + momentBias);
 }

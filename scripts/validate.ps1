@@ -14,6 +14,21 @@ try {
     $cirrusOutput = Join-Path $cirrusRoot 'captures\validation'
     New-Item -ItemType Directory -Path $cirrusOutput -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $cirrusOutput 'zero-density.clouds') -Value 'vortex 6400 12000 7000 900 4400 0 2 1.6' -Encoding ASCII
+    # Generate a control texture separately so users can freely repaint the demo PNG.
+    Add-Type -AssemblyName System.Drawing
+    $maskPath = Join-Path $cirrusOutput 'black-mask.png'
+    $bitmap = [System.Drawing.Bitmap]::new(2, 2)
+    try {
+        foreach ($x in 0,1) { foreach ($y in 0,1) { $bitmap.SetPixel($x,$y,[System.Drawing.Color]::Black) } }
+        $bitmap.Save($maskPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $bitmap.Dispose()
+    }
+    $maskFile = '"' + $maskPath + '"'
+    $maskScene = @('--weather','sea','--camera','cloud-sea','--sun-elevation','17','--sun-azimuth','65','--formations','mixed')
+    $seaScene = @('--weather','sea','--camera','cloud-sea','--no-texture-cloud-layers')
+    $seaDayScene = $seaScene + @('--sun-elevation','30','--sun-azimuth','63')
+    $seaDawnScene = $seaScene + @('--sun-elevation','2.8','--sun-azimuth','29')
     $cirrusCases = @(
         @{name='day';args=@()},
         @{name='clear';args=@('--weather','clear')},
@@ -22,6 +37,20 @@ try {
         @{name='storm';args=@('--weather','storm')},
         @{name='sunset';args=@('--sun-elevation','5','--sun-azimuth','-12')},
         @{name='night';args=@('--sun-elevation','-10')},
+        @{name='mask-base';args=$maskScene},
+        @{name='mask-hole';args=$maskScene + @('--cloud-mask',$maskFile,'--cloud-mask-area','0','0','400000','400000')},
+        @{name='mask-outside';args=$maskScene + @('--cloud-mask',$maskFile,'--cloud-mask-area','320000','320000','1000','500')},
+        @{name='sea-cruise';args=@('--weather','sea','--camera','cloud-sea','--camera-path','cruise','--no-texture-cloud-layers','--sun-elevation','17','--sun-azimuth','65','--frames','180')},
+        @{name='sea-dawn';args=$seaDawnScene},
+        @{name='sea-dawn-reference';args=$seaDawnScene + @('--no-cloud-fast-march')},
+        @{name='sea-dawn-flight';args=$seaDawnScene + @('--camera-path','cruise','--tile-cloud-repair','--frames','96')},
+        @{name='sea-dawn-mask';args=$seaDawnScene + @('--cloud-mask',$maskFile,'--cloud-mask-area','0','0','400000','400000')},
+        @{name='sea-dawn-inside';args=$seaDawnScene + @('--camera','inside')},
+        @{name='sea-dawn-zero';args=$seaDawnScene + @('--cloud-sea-blend','0')},
+        @{name='sea-zero';args=$seaDayScene + @('--cloud-sea-blend','0')},
+        @{name='sea-half';args=$seaDayScene + @('--cloud-sea-blend','50')},
+        @{name='sea-default';args=$seaDayScene},
+        @{name='sea-transition';args=@('--weather','overcast','--transition','sea','--transition-seconds','2','--camera','cloud-sea','--frames','60','--fixed-dt','0.016666666667')},
         @{name='overview';args=@('--camera','overview')},
         @{name='inside';args=@('--camera','inside')},
         @{name='shadows-on';args=@('--camera','shadows')},
@@ -109,12 +138,94 @@ try {
         if ($cirrusReconstruction.traced_pixels + $cirrusReconstruction.history_pixels + $cirrusReconstruction.analytical_clear_pixels -ne $cirrusPixels) { throw ('Incomplete cloud reconstruction: '+$cirrusCase.name) }
         if ($cirrusReconstruction.active) {
             if ($cirrusReconstruction.raw_allocation[0] -ne [Math]::Ceiling($cirrusReconstruction.logical_size[0]/2.0)) { throw 'Checkerboard raw buffer was not packed' }
-            $cirrusParityCount = [Math]::Floor($cirrusPixels/2.0)
-            if ($cirrusReconstruction.parity -eq 0) { $cirrusParityCount = [Math]::Ceiling($cirrusPixels/2.0) }
-            if ($cirrusReconstruction.traced_pixels - $cirrusReconstruction.repair_pixels -ne $cirrusParityCount) { throw 'Checkerboard parity did not cover exactly half the grid' }
+            # CloudCS maps four phases to a 2x2 tile. Odd dimensions leave fewer samples at the edges.
+            if ($cirrusReconstruction.phases -eq 4) {
+                $phaseX = $cirrusReconstruction.parity -band 1
+                $phaseY = $cirrusReconstruction.parity -shr 1
+                $columns = [Math]::Ceiling(($cirrusReconstruction.logical_size[0] - $phaseX) / 2.0)
+                $rows = [Math]::Ceiling(($cirrusReconstruction.logical_size[1] - $phaseY) / 2.0)
+                $cirrusParityCount = $columns * $rows
+            } else {
+                $cirrusParityCount = [Math]::Floor(($cirrusPixels + 1 - $cirrusReconstruction.parity) / 2.0)
+            }
+            if ($cirrusReconstruction.traced_pixels - $cirrusReconstruction.repair_pixels -ne $cirrusParityCount) {
+                throw ('Incorrect checkerboard phase coverage: '+$cirrusCase.name)
+            }
         }
         $cirrusReports[$cirrusCase.name] = $cirrusReport
         Write-Host ('PASS {0,-17} GPU {1,6:N2} ms' -f $cirrusCase.name,$cirrusReport.gpu_frame_ms)
+    }
+    $maskBase = $cirrusReports['mask-base']
+    $maskHole = $cirrusReports['mask-hole']
+    $maskOutside = $cirrusReports['mask-outside']
+    if ($maskBase.cloud_mask.enabled -or !$maskHole.cloud_mask.enabled -or !$maskOutside.cloud_mask.enabled -or
+        $maskBase.cloud_transmittance.min -gt 0.9 -or $maskHole.cloud_transmittance.min -lt 0.999 -or
+        $maskHole.shadow_transmittance.min -lt 0.999) {
+        throw 'Black cloud mask must remove volumes, formations, high layers and their shadows'
+    }
+    if ([Math]::Abs($maskOutside.cloud_transmittance.mean - $maskBase.cloud_transmittance.mean) -gt 0.00001 -or
+        [Math]::Abs($maskOutside.shadow_transmittance.mean - $maskBase.shadow_transmittance.mean) -gt 0.00001) {
+        throw 'Cloud mask must not repeat or clamp beyond its world rectangle'
+    }
+
+    $seaFlight = $cirrusReports['sea-cruise']
+    $seaDawn = $cirrusReports['sea-dawn']
+    $dawnReference = $cirrusReports['sea-dawn-reference']
+    $dawnFlight = $cirrusReports['sea-dawn-flight']
+    $dawnMasked = $cirrusReports['sea-dawn-mask']
+    $dawnInside = $cirrusReports['sea-dawn-inside']
+    if (!$seaDawn.cloud_optimization.dawn_sea_active -or !$dawnFlight.cloud_optimization.dawn_sea_active -or
+        $dawnReference.cloud_optimization.dawn_sea_active -or $seaFlight.cloud_optimization.dawn_sea_active -or
+        $dawnMasked.cloud_optimization.dawn_sea_active -or $dawnInside.cloud_optimization.dawn_sea_active -or
+        !$dawnInside.near_cloud_voxels.active -or $dawnMasked.cloud_transmittance.min -lt 0.999) {
+        throw 'Dawn shader selection ignored the light, mask, reference setting or near volume'
+    }
+    if ($dawnFlight.cloud_reconstruction.repair_mode -ne 'tile' -or
+        $dawnFlight.cloud_reconstruction.full_refresh_frames -ne 1 -or
+        $dawnFlight.cloud_reconstruction.history_pixels -le 0 -or $dawnFlight.cloud_reconstruction.repair_pixels -le 0) {
+        throw 'Dawn flight lost its checkerboard history or tile repair'
+    }
+    if ($seaDawn.cloud_optimization.sun_ray_max_steps -ne $dawnReference.cloud_optimization.sun_ray_max_steps -or
+        [Math]::Abs($seaDawn.cloud_transmittance.mean - $dawnReference.cloud_transmittance.mean) -gt 0.00001 -or
+        [Math]::Abs($seaDawn.shadow_transmittance.mean - $dawnReference.shadow_transmittance.mean) -gt 0.00001) {
+        throw 'Dawn specialization changed the solar sample budget or transmittance'
+    }
+    if ($seaFlight.cloud_settings.deck_daylight -ne 1 -or $seaDawn.cloud_settings.deck_daylight -ne 0 -or
+        $cirrusReports['cloud-half'].cloud_settings.deck_daylight -ne 0) {
+        throw 'Cloud sea daylight must be present by day and absent at dawn and in other weather'
+    }
+    if ($seaFlight.cloud_settings.horizontal_size -ne 2 -or $seaDawn.cloud_settings.horizontal_size -ne 1 -or
+        $cirrusReports['cloud-half'].cloud_settings.horizontal_size -ne 1 -or
+        $seaFlight.cloud_settings.edge_detail -ne 1 -or $seaFlight.cloud_settings.overridden) {
+        throw 'Classic cloud sea must widen by day while preserving dawn and other weather'
+    }
+    $dayImages = foreach ($entry in @('sea-zero','sea-half','sea-default')) {
+        $settings = $cirrusReports[$entry].cloud_settings
+        $expected = @{'sea-zero'=0; 'sea-half'=50; 'sea-default'=100}[$entry]
+        if ($settings.sea_blend_percent -ne $expected -or $settings.horizontal_size -ne (1 + $expected / 100.0) -or
+            $settings.overridden -ne ($entry -ne 'sea-default')) {
+            throw ('Incorrect cloud sea blend or width for ' + $entry)
+        }
+        (Get-FileHash -LiteralPath (Join-Path $cirrusOutput ($entry + '.png'))).Hash
+    }
+    if (($dayImages | Sort-Object -Unique).Count -ne 3) {
+        throw 'Daytime cloud sea blends should render three distinct views'
+    }
+    if ($cirrusReports['sea-dawn-zero'].cloud_settings.sea_blend_percent -ne 0 -or
+        (Get-FileHash -LiteralPath (Join-Path $cirrusOutput 'sea-dawn-zero.png')).Hash -ne
+        (Get-FileHash -LiteralPath (Join-Path $cirrusOutput 'sea-dawn.png')).Hash) {
+        throw 'The cloud sea slider changed the dawn image'
+    }
+    if ($seaFlight.cloud_settings.deck -ne 1 -or $seaDawn.cloud_settings.deck -ne 1 -or
+        $seaFlight.cloud_transmittance.mean -gt 0.5 -or $seaDawn.cloud_transmittance.mean -gt 0.6) {
+        throw 'Cloud sea lost its connected deck'
+    }
+    if ($seaFlight.camera_position_m[2] -le -1000 -or $seaFlight.cloud_reconstruction.full_refresh_frames -ne 1 -or
+        $seaFlight.cloud_reconstruction.phases -ne 4 -or $seaFlight.cloud_reconstruction.history_pixels -le 0) {
+        throw 'Cloud sea flight stalled or dropped its checkerboard history'
+    }
+    if ([Math]::Abs($cirrusReports['sea-transition'].cloud_settings.deck - 0.5) -gt 0.01) {
+        throw 'Cloud sea transition did not blend the deck'
     }
     if ($cirrusReports['shadows-off'].shadow_transmittance.min -lt 0.999) { throw 'Disabled cloud shadow map is not fully lit' }
     if ($cirrusReports['shadows-on'].shadow_transmittance.min -gt 0.9) { throw 'Cloud shadow map has no meaningful shadow' }

@@ -84,7 +84,7 @@ constexpr std::array<TextureViewInfo, static_cast<size_t>(DebugView::Count)> tex
      true},
     {"SMOOTH CLOUD WARP", "RGBA16F / RGB", "Periodic smooth XYZ displacement, encoded in [0,1].",
      true},
-    {"CLOUD PLACEMENT", "RGBA16F / RG", "R/G: lower/upper cloud coverage. Period: 65.536 km."},
+    {"CLOUD PLACEMENT", "RGBA16F / RG", "R: coverage. G: Classic sea detail / upper coverage."},
     {"CLOUD HEIGHT LUT", "RGBA8 / RGB", "RG: density thresholds. B: softness. Height goes down."},
     {"CLOUD SHADOW DEPTH", "RG16F / G", "Light-space occluder depth. White: clear or far."},
     {"METALLIC", "RGBA16F / A", "White: metal. Black: dielectric."},
@@ -98,6 +98,7 @@ constexpr std::array<TextureViewInfo, static_cast<size_t>(DebugView::Count)> tex
     {"LAYER 3 DENSITY", "Texture / R", "Density texture for the third cloud type."},
     {"HIGH CLOUD TYPE", "Texture / R", "Black to white follows the cloud type order."},
     {"HIGH CLOUD COVERAGE", "Texture / R", "Light regions retain progressively more cloud."},
+    {"WORLD CLOUD MASK", "Texture / R", "Black clears clouds. White keeps them. Top is +Z."},
 }};
 
 XMMATRIX snappedLocalLightView(FXMVECTOR center, FXMVECTOR sun, float distance, float texelSize)
@@ -257,6 +258,7 @@ void log(const std::string &message)
 Renderer::Renderer(HWND window, const Options &options)
     : options_(options), weather_(options.weather)
 {
+    cloudOverrides_.seaBlend = options_.cloudSeaBlend;
     createDevice(window);
     shaders_ = compileShaders();
     log(shaders_.cloudOcclusionCS ? "Loaded rendering shaders, including voxels and Classic Fast."
@@ -409,11 +411,12 @@ ShaderSet Renderer::compileShaders()
                 entry);
         return code;
     };
-    auto compileRepair = [&](CloudRepairShader &repair, const D3D_SHADER_MACRO *defines)
+    auto compileRepair = [&](CloudRepairShader &repair, const D3D_SHADER_MACRO *defines,
+                             const wchar_t *file = L"clouds.hlsl")
     {
         if (s.buildRepairWorkCS)
-            cs(L"clouds.hlsl", "PackedRepairCS", repair.packedShader, defines);
-        auto code = cs(L"clouds.hlsl", "RepairCS", repair.tileShader, defines);
+            cs(file, "PackedRepairCS", repair.packedShader, defines);
+        auto code = cs(file, "RepairCS", repair.tileShader, defines);
         ComPtr<ID3D11ShaderReflection> reflection;
         require(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(),
                            IID_PPV_ARGS(reflection.GetAddressOf())), "Reflect cloud repair shader");
@@ -506,6 +509,14 @@ ShaderSet Renderer::compileShaders()
         cs(L"clouds.hlsl", "TemporalCS", s.fastClassicTemporalCS, fast);
         compileRepair(s.fastClassicRepair, fast);
         cs(L"clouds.hlsl", "CloudOcclusionCS", s.cloudOcclusionCS, fast);
+    }
+    // 旧版の --shader-dir でも同じ実行ファイルで比較できるようにする。
+    constexpr auto dawnFile = L"cloud_sea_dawn.hlsl";
+    if (std::filesystem::exists(path(dawnFile)))
+    {
+        cs(dawnFile, "CloudCS", s.dawnSeaMarchCS);
+        cs(dawnFile, "TemporalCS", s.dawnSeaTemporalCS);
+        compileRepair(s.dawnSeaRepair, nullptr, dawnFile);
     }
     classicBuild.get();
     cumulusBuild.get();
@@ -824,6 +835,11 @@ void Renderer::initializeResources()
     context_->GenerateMips(weatherMap_.srv.Get());
     context_->GenerateMips(cloudDisplacement_.srv.Get());
     loadTextureCloudTypes();
+    if (cloudMask_.texture)
+    {
+        const auto &area = options_.cloudMaskArea;
+        constants_.cloudMaskArea = {area.x, area.y, 1.0f / area.z, 1.0f / area.w};
+    }
     makeShadowDepth(terrainDepthView_, terrainDepthSRV_);
     if (world_)
     {
@@ -932,7 +948,9 @@ void Renderer::loadTextureCloudTypes()
         texture->GetDesc(&description);
         return XMUINT2{description.Width, description.Height};
     };
-    for (auto *map : {&cloudTypeMap_, &cloudCoverageMap_})
+    // Rを線形値で読み、薄層を切ってもワールド固定マスクは独立して使えるようにする。
+    cloudMask_.image = options_.cloudMaskFile;
+    for (auto *map : {&cloudTypeMap_, &cloudCoverageMap_, &cloudMask_})
     {
         if (map->image.empty())
             continue;
@@ -1088,6 +1106,20 @@ bool Renderer::fastClassic() const
     return options_.classicFast && options_.cloudStyle == CloudStyle::Classic;
 }
 
+bool Renderer::canUseDawnSea() const
+{
+    // プリセット名ではなく、当フレームの実際の密度・光・レイヤーで判定する。
+    // 霧状の近景や特殊雲を省略してよいのは、それぞれの寄与が本当にゼロの間だけ。
+    const auto &c = constants_;
+    return shaders_.dawnSeaMarchCS && options_.clouds && options_.cloudStyle == CloudStyle::Classic
+           && !fastClassic() && options_.cloudFastMarch && c.cloudPerformance.z > 0.5f
+           && c.atmosphere.y == 1 && c.atmosphere.w == 0 && c.sunDirection.y > 0
+           && c.weather.x <= 0.38f && c.controls.y == 0 && !cloudMask_.texture
+           && c.formationControls.x == 0 && c.nearCloudParams.x == 0 && c.nearCloudParams.y == 0
+           && std::none_of(c.textureCloudLayers.begin(), c.textureCloudLayers.end(),
+                           [](const auto &layer) { return layer.z > 0; });
+}
+
 int Renderer::checkerPhases(const ShaderSet &set) const
 {
     if (!options_.checkerboard)
@@ -1219,6 +1251,7 @@ ShaderResources Renderer::resources() const
         input[cloudTypeTextureSlot + i] = textureCloudTypes_[i].texture.Get();
     input[cloudRegionTypeSlot] = cloudTypeMap_.texture.Get();
     input[cloudRegionCoverageSlot] = cloudCoverageMap_.texture.Get();
+    input[cloudMaskSlot] = cloudMask_.texture.Get();
     if (constants_.lightDensityRegion.w > 0)
         input[lightDensitySlot] = integratedLight_.srv.Get();
     return input;
@@ -1364,12 +1397,14 @@ void Renderer::updateCloudOcclusion(bool shareLighting, const XMFLOAT4 &previous
                           std::round((position.z - wind.y) / snap) * snap, span, 1};
     constants_.cloudOcclusionRegion = region;
     auto &source = cloudOcclusionSource_;
+    // 固定した晴れ間と一緒に影を流さない。通常時は従来の再利用距離を保つ。
+    const float windLimit = cloudMask_.texture ? 16.0f : 128.0f;
     rebuildCloudOcclusion_ =
         std::memcmp(&source.region, &region, sizeof(region)) != 0
         || std::memcmp(&source.layer, &constants_.cloudLayer, sizeof(source.layer)) != 0
         || sunMotionSquared(source.sun) > maxChangeSinceBake * maxChangeSinceBake
-        || source.cloudType != constants_.weather.x || std::abs(wind.x - source.wind.x) > 128
-        || std::abs(wind.y - source.wind.y) > 128 || std::abs(wind.z - source.wind.z) > 4
+        || source.cloudType != constants_.weather.x || std::abs(wind.x - source.wind.x) > windLimit
+        || std::abs(wind.y - source.wind.y) > windLimit || std::abs(wind.z - source.wind.z) > 4
         || (world_ && (std::abs(position.x - source.cameraXZ.x) > 256
                        || std::abs(position.z - source.cameraXZ.y) > 256));
     if (rebuildCloudOcclusion_)
@@ -1414,8 +1449,11 @@ void Renderer::updateLightDensity(bool shareLighting)
     const XMFLOAT4 region{std::round((p.x - wind.x) / snap) * snap,
                           std::round((p.z - wind.y) / snap) * snap, 1 / span, cell};
     const XMFLOAT2 direction{constants_.weatherEffects.y, constants_.weatherEffects.z};
+    // Cumulus は被覆率、Classic の雲海は内部の房だけが日射で変わる。
+    // 朝夕と日中の定常域では、太陽が動いても密度格子を再利用できる。
     const float mapSun = options_.cloudStyle == CloudStyle::Cumulus
-                             ? std::clamp(constants_.sunDirection.y, -0.08f, 0.45f) : 0;
+                             ? std::clamp(constants_.sunDirection.y, -0.08f, 0.45f)
+                             : constants_.atmosphere.w;
     auto &source = lightDensitySource_;
     rebuildLightDensity_ =
         std::memcmp(&region, &source.region, sizeof(region)) != 0 || source.style != options_.cloudStyle
@@ -1433,14 +1471,18 @@ void Renderer::updateLightDensity(bool shareLighting)
     const auto &sun = constants_.sunDirection;
     float dx = sun.x - integratedLightSun_.x, dy = sun.y - integratedLightSun_.y;
     float dz = sun.z - integratedLightSun_.z;
-    // Moving sunlight only rebuilds the cheap optical-depth atlas. The density grid
-    // is independent of light direction apart from the small Cumulus coverage response.
-    rebuildIntegratedLight_ = rebuildLightDensity_ || dx * dx + dy * dy + dz * dz > 0.000025f
+    // When density is unchanged, only rebuild the optical-depth atlas for moving sunlight.
+    // マスクは地面に固定。風が密度格子の1/10セル分動いたら照明だけ積分し直す。
+    const bool maskMoved = cloudMask_.texture && (std::abs(wind.x - integratedLightWind_.x) > cell * 0.1f
+                                          || std::abs(wind.y - integratedLightWind_.y) > cell * 0.1f);
+    rebuildIntegratedLight_ = rebuildLightDensity_ || maskMoved
+                              || dx * dx + dy * dy + dz * dz > 0.000025f
                               || integratedLightSteps_ != constants_.renderSize.w
                               || integratedLightTop_ != constants_.formationLayer.y;
     if (rebuildIntegratedLight_)
     {
         integratedLightSun_ = sun;
+        integratedLightWind_ = {wind.x, wind.y};
         integratedLightSteps_ = constants_.renderSize.w;
         integratedLightTop_ = constants_.formationLayer.y;
     }
@@ -1461,9 +1503,18 @@ void Renderer::updateConstants()
         w.coverage = 0;
         w.density = 0;
     }
-    constants_.cloudShapeTuning = {1.0f / cloudOverrides_.scale.value_or(1.0f),
-                                   cloudOverrides_.edgeDetail.value_or(1.0f),
-                                   options_.cloudFastMarch && !options_.fullCloudLighting ? 1.0f : 0.0f, 0};
+    // 雲海の混合率も配置マップと両方の照明キャッシュの入力。F10 で天候の
+    // 他の値を固定していても、雲海への遷移に合わせて作り直す。
+    if (w.cloudDeck != cachedCloudDeck_)
+    {
+        cachedCloudMapWeather_.x = -1;
+        shadowValid_ = false;
+        cloudOcclusionSource_.region.w = 0;
+        lightDensitySource_.region.w = 0;
+        if (std::abs(w.cloudDeck - cachedCloudDeck_) > 0.05f)
+            historyValid_ = false;
+        cachedCloudDeck_ = w.cloudDeck;
+    }
     const auto drift = weather_.wind();
     const auto oldFormations = constants_.formations;
     const auto oldFormationControls = constants_.formationControls;
@@ -1691,7 +1742,15 @@ void Renderer::updateConstants()
                                    constants_.wind.y - shadowWind_.y, shareLighting ? 1.0f : 0.0f,
                                    static_cast<float>(weather_.time() - shadowTime_)};
     // 湿度でエアロゾルを増やす。x が変われば太陽透過率 LUT も同じ係数で更新する。
-    constants_.atmosphere = {1 + w.humidity * 1.5f, 0, 150000, 0};
+    // 太陽高度の正弦で、朝夕の層から日中の房へ滑らかに移る（約5～16度）。
+    // 近景・遠景・雲影と密度格子の更新判定で同じ係数を使う。
+    const float day = std::clamp((sun.y - 0.09f) / 0.19f, 0.0f, 1.0f);
+    const float deckDaylight = w.cloudDeck * day * day * (3 - 2 * day);
+    constants_.atmosphere = {1 + w.humidity * 1.5f, w.cloudDeck, 150000, deckDaylight};
+    // 雲塊の自動倍率は朝焼けと通常天候で1倍、日中のClassic雲海で1～2倍。手動値が優先。
+    const float size = cloudOverrides_.scale.value_or(defaultCloudSize());
+    constants_.cloudShapeTuning = {1.0f / size, cloudOverrides_.edgeDetail.value_or(1.0f),
+                                   options_.cloudFastMarch && !options_.fullCloudLighting ? 1.0f : 0, 0};
     constants_.weatherEffects = {weather_.wetness(), w.windX, w.windZ, options_.rain ? 1.0f : 0};
     constants_.lightningSource = {lightningSource_.x, lightningSource_.y, lightningSource_.z,
                                   static_cast<float>(weather_.lightningSeed() & 4095)};
@@ -1748,7 +1807,7 @@ void Renderer::updateConstants()
                                  grassShadowActive ? 1.0f : 0.0f,
                                  0.5f * height_ * XMVectorGetY(projection.r[1])};
     constants_.worldRendering = {world_ ? 1.0f : 0.0f, localShadows ? 1.0f : 0.0f,
-                                 options_.timeOfDay >= 0 ? 1.0f : 0.0f, 0};
+                                 options_.timeOfDay >= 0 ? 1.0f : 0.0f, cloudSeaBlend()};
     updateCloudOcclusion(shareLighting, previousSun);
     updateLightDensity(shareLighting);
     D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -2003,6 +2062,13 @@ void Renderer::frame(double dt, bool focused)
             camera_.yaw = std::atan(0.088f * (std::cos(z * 0.022f) + std::cos(z * 0.008f)));
         moveCamera(1, 0, 0, dt, false);
     }
+    if (options_.cameraPath == "cruise" && !paused_)
+    {
+        // 上空撮影でも通常飛行と同じ移動速度・再投影を通す。
+        camera_.yaw = 0.23f * std::sin(0.30f * pathTime);
+        camera_.pitch = -0.21f - 0.12f * (1.0f - std::cos(0.47f * pathTime));
+        moveCamera(1, 0, 0, dt, false);
+    }
     if (options_.cameraPath == "pan")
     {
         camera_.position = {450 * std::sin(pathTime * 0.45f), 330, -1600};
@@ -2038,8 +2104,16 @@ void Renderer::frame(double dt, bool focused)
 
     const auto &cloudShaders = shaders_.cloudStyles[static_cast<size_t>(options_.cloudStyle)];
     const bool fast = fastClassic();
+    dawnSeaActive_ = canUseDawnSea();
     auto *march = fast ? shaders_.fastClassicMarchCS.Get() : cloudShaders.marchCS.Get();
     auto *temporal = fast ? shaders_.fastClassicTemporalCS.Get() : shaders_.temporalCS.Get();
+    const auto *repairShaders = fast ? &shaders_.fastClassicRepair : &cloudShaders.repair;
+    if (dawnSeaActive_)
+    {
+        march = shaders_.dawnSeaMarchCS.Get();
+        temporal = shaders_.dawnSeaTemporalCS.Get();
+        repairShaders = &shaders_.dawnSeaRepair;
+    }
 
     // 1. 大気の太陽透過率LUT → 雲の配置・高度LUT → 雲影。
     auto input = resources();
@@ -2191,7 +2265,7 @@ void Renderer::frame(double dt, bool focused)
             // 位相による明るさの差を避けるため、通常描画と同じ照明の共有条件を使う。
             if (fast)
                 input[29] = cloudOcclusion_.srv.Get();
-            const auto &repair = fast ? shaders_.fastClassicRepair : cloudShaders.repair;
+            const auto &repair = *repairShaders;
             const auto tile = repair.pixelsPerGroup;
             ID3D11Buffer *indirectArguments = nullptr;
             // Low's quarter-size target makes a tile dispatch cheaper than assembling a work list.
@@ -2373,10 +2447,13 @@ void Renderer::drawUi()
             drawMainControls();
         if (width_ >= 920)
         {
-            constexpr std::array labels{"CLEAR", "PARTLY", "OVERCAST", "RAIN", "STORM"};
-            float x = static_cast<float>(width_) - 592;
-            for (int i = 0; i < 5; i++)
-                if (ui_.button(x + i * 112, 28, 104, 34, labels[i],
+            constexpr std::array labels{"CLEAR", "PARTLY", "OVERCAST", "RAIN", "STORM", "SEA"};
+            constexpr int count = static_cast<int>(WeatherKind::Count);
+            static_assert(labels.size() == count);
+            const float step = std::min(112.0f, (width_ - 360.0f) / count);
+            const float x = width_ - 32.0f - step * count;
+            for (int i = 0; i < count; i++)
+                if (ui_.button(x + i * step, 28, step - 8, 34, labels[i],
                                static_cast<int>(weather_.target()) == i))
                     weather_.transitionTo(static_cast<WeatherKind>(i));
         }
@@ -2387,11 +2464,11 @@ void Renderer::drawUi()
     }
     ui_.rect(24, static_cast<float>(height_) - 61, static_cast<float>(width_) - 48, 37, 0xc7171d19);
     const char *help =
-        "1-5 Weather | F6 Demo | F8 Formations | F9 Focus | P Pause | F3 Textures | F12 Save";
+        "1-6 Weather | F6 Demo | F8 Formations | F9 Focus | P Pause | F3 Textures | F12 Save";
     if (options_.cameraPath.empty())
     {
         if (walking_)
-            help = "WASD Walk | Shift Run | RMB Look | G Take Off | T Time | 1-5 Weather";
+            help = "WASD Walk | Shift Run | RMB Look | G Take Off | T Time | 1-6 Weather";
         else if (world_)
             help = "WASD Fly | E Up / Q Down | Shift Fast | RMB Look | G Land | T Time";
         else
@@ -2523,7 +2600,10 @@ void Renderer::drawMainControls()
 
 void Renderer::drawCloudSettings()
 {
-    constexpr float panelWidth = 324, panelHeight = 401;
+    const bool showSeaBlend = !textureCloudPage_ && options_.cloudStyle == CloudStyle::Classic
+                              && constants_.atmosphere.y > 0;
+    constexpr float panelWidth = 324;
+    const float panelHeight = showSeaBlend ? 444.0f : 401.0f;
     const float margin = std::min(24.0f, width_ * 0.1f);
     const float top = width_ >= 920 ? 82.0f : margin;
     const float scale = std::min({1.0f, (width_ - 2 * margin) / panelWidth,
@@ -2543,7 +2623,7 @@ void Renderer::drawCloudSettings()
     if (textureCloudPage_)
         changed = drawTextureCloudControls();
     else
-        changed = drawBaseCloudControls();
+        changed = drawBaseCloudControls(showSeaBlend);
     ui_.setTransform(0, 0, 1);
     if (changed)
     {
@@ -2551,15 +2631,29 @@ void Renderer::drawCloudSettings()
         historyValid_ = false;
         shadowValid_ = false;
         cloudOcclusionSource_.region.w = 0;
+        // 横幅を手動固定している場合も、房の強さで照明用の密度が変わる。
+        lightDensitySource_.region.w = 0;
     }
 }
 
-bool Renderer::drawBaseCloudControls()
+float Renderer::cloudSeaBlend() const
+{
+    return options_.cloudStyle == CloudStyle::Classic ? cloudOverrides_.seaBlend.value_or(1.0f) : 1.0f;
+}
+
+float Renderer::defaultCloudSize() const
+{
+    return options_.cloudStyle == CloudStyle::Classic ? 1.0f + constants_.atmosphere.w * cloudSeaBlend()
+                                                      : 1.0f;
+}
+
+bool Renderer::drawBaseCloudControls(bool showSeaBlend)
 {
     bool changed = false;
-    if (ui_.button(195, 357, 111, 28, "FAST [F11]", options_.cloudFastMarch, 0.68f))
+    const float buttonsY = showSeaBlend ? 400.0f : 357.0f;
+    if (ui_.button(195, buttonsY, 111, 28, "FAST [F11]", options_.cloudFastMarch, 0.68f))
         key(VK_F11);
-    if (ui_.button(18, 357, 171, 28, "RESET TO WEATHER", false, 0.72f)
+    if (ui_.button(18, buttonsY, 171, 28, "RESET TO WEATHER", false, 0.72f)
         && cloudOverrides_.active())
     {
         cloudOverrides_ = {};
@@ -2570,13 +2664,19 @@ bool Renderer::drawBaseCloudControls()
     float row = 52;
     const auto slider = [&](const char *label, std::optional<float> &setting,
                             float fallback, float minimum, float maximum, const char *format,
-                            float displayMultiplier = 1.0f)
+                            float displayMultiplier = 1.0f, bool wholePercent = false)
     {
-        float value = setting.value_or(fallback);
+        const float previous = setting.value_or(fallback);
+        float value = previous;
         if (ui_.slider(18, row, 288, label, value, minimum, maximum))
         {
-            setting = value;
-            changed = true;
+            if (wholePercent)
+                value = std::round(value * 100.0f) / 100.0f;
+            if (value != previous)
+            {
+                setting = value;
+                changed = true;
+            }
         }
         char readout[32];
         std::snprintf(readout, sizeof(readout), format, value * displayMultiplier);
@@ -2590,8 +2690,10 @@ bool Renderer::drawBaseCloudControls()
     slider("BASE ALTITUDE", cloudOverrides_.base, weather.cloudBase, 300, 8000, "%.0f m");
     slider("LAYER THICKNESS", cloudOverrides_.thickness, weather.cloudThickness, 200, 8000, "%.0f m");
     slider("VERTICAL SHAPE", cloudOverrides_.type, weather.cloudType, 0, 1, "%.0f%%", 100);
-    slider("HORIZONTAL SIZE", cloudOverrides_.scale, 1, 0.5f, 3, "%.2fx");
+    slider("HORIZONTAL SIZE", cloudOverrides_.scale, defaultCloudSize(), 0.5f, 3, "%.2fx");
     slider("EDGE DETAIL", cloudOverrides_.edgeDetail, 1, 0, 2, "%.2fx");
+    if (showSeaBlend)
+        slider("SEA BLEND", cloudOverrides_.seaBlend, 1, 0, 1, "%.0f%%", 100, true);
     return changed;
 }
 
@@ -2689,8 +2791,10 @@ void Renderer::drawTextureInspector()
             break;
         case DebugView::CloudRegionType:
         case DebugView::CloudRegionCoverage:
+        case DebugView::WorldCloudMask:
         {
-            const auto &map = view == DebugView::CloudRegionType ? cloudTypeMap_ : cloudCoverageMap_;
+            const auto &map = view == DebugView::CloudRegionType ? cloudTypeMap_
+                            : view == DebugView::CloudRegionCoverage ? cloudCoverageMap_ : cloudMask_;
             textureWidth = static_cast<int>(map.size.x);
             textureHeight = static_cast<int>(map.size.y);
             break;
@@ -2861,6 +2965,11 @@ void Renderer::resetCamera()
         camera_.position = {0, 6800, -12500};
         camera_.pitch = -0.23f;
     }
+    else if (options_.camera == "cloud-sea")
+    {
+        camera_.position = {0, 3900, -2000};
+        camera_.pitch = -0.21f;
+    }
     else if (options_.camera == "formations")
     {
         camera_.position = {0, 6900, -11500};
@@ -2928,7 +3037,7 @@ void Renderer::focusFormations()
 
 void Renderer::key(UINT k)
 {
-    if (k >= '1' && k <= '5')
+    if (k >= '1' && k < '1' + static_cast<UINT>(WeatherKind::Count))
         weather_.transitionTo(static_cast<WeatherKind>(k - '1'));
     if (k == VK_F1)
         options_.ui = !options_.ui;
@@ -3259,9 +3368,16 @@ std::string Renderer::diagnostics()
     out << "  \"cloud_settings\": {\"coverage\": " << constants_.cloudLayer.z
         << ", \"density\": " << constants_.cloudLayer.w << ", \"base_m\": " << constants_.cloudLayer.x
         << ", \"thickness_m\": " << constants_.cloudLayer.y << ", \"type\": " << constants_.weather.x
+        << ", \"deck\": " << constants_.atmosphere.y
+        << ", \"deck_daylight\": " << constants_.atmosphere.w
+        << ", \"sea_blend_percent\": " << std::lround(100.0f * constants_.worldRendering.w)
         << ", \"horizontal_size\": " << 1.0f / constants_.cloudShapeTuning.x
         << ", \"edge_detail\": " << constants_.cloudShapeTuning.y
         << ", \"overridden\": " << (cloudOverrides_.active() ? "true" : "false") << "},\n";
+    const auto &maskArea = options_.cloudMaskArea;
+    out << "  \"cloud_mask\": {\"enabled\": " << (cloudMask_.texture ? "true" : "false")
+        << ", \"center_xz_m\": [" << maskArea.x << ", " << maskArea.y
+        << "], \"size_xz_m\": [" << maskArea.z << ", " << maskArea.w << "]},\n";
     out << "  \"wind_offset_m\": [" << weather_.wind().x << ", " << weather_.wind().z << "],\n";
     out << "  \"weather_effects\": {\"wetness\": " << weather_.wetness()
         << ", \"demo\": " << (weather_.demo() ? "true" : "false")
@@ -3291,6 +3407,7 @@ std::string Renderer::diagnostics()
     out << "  \"cloud_optimization\": {\"lighting_reuse\": "
         << (constants_.cloudPerformance.z > 0.5f ? "true" : "false")
         << ", \"fast_march_requested\": " << (options_.cloudFastMarch ? "true" : "false")
+        << ", \"dawn_sea_active\": " << (dawnSeaActive_ ? "true" : "false")
         << ", \"stable_sampling\": " << (constants_.cloudSampling.y > 0.5f ? "true" : "false")
         << ", \"sun_ray_max_steps\": "
         << static_cast<int>(constants_.renderSize.w) - (constants_.cloudSampling.z > 0.5f ? 1 : 0)

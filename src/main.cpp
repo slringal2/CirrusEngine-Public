@@ -40,6 +40,7 @@ cirrus::Options arguments()
 {
     cirrus::Options o;
     bool manualSun = false, customSpawn = false, dayLengthSet = false;
+    bool maskAreaSet = false;
     int count = 0;
     LPWSTR *raw = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!raw)
@@ -104,6 +105,14 @@ cirrus::Options arguments()
             o.classicFast = true;
         else if (a == L"--cloud-fast-march" || a == L"--no-cloud-fast-march")
             o.cloudFastMarch = a == L"--cloud-fast-march";
+        else if (a == L"--cloud-sea-blend")
+        {
+            const auto percent = next();
+            if (percent.empty() || percent.find_first_not_of(L"0123456789") != std::wstring::npos
+                || percent.size() > 3 || std::stoi(percent) > 100)
+                throw std::runtime_error("--cloud-sea-blend requires an integer from 0 to 100");
+            o.cloudSeaBlend = std::stoi(percent) / 100.0f;
+        }
         else if (a == L"--cloud-style")
         {
             const auto style = next();
@@ -157,6 +166,24 @@ cirrus::Options arguments()
             if (o.cloudTextureDirectory.empty())
                 throw std::runtime_error("--cloud-textures requires a DDS pack directory");
         }
+        else if (a == L"--cloud-mask")
+        {
+            o.cloudMaskFile = next();
+            if (o.cloudMaskFile.empty())
+                throw std::runtime_error("--cloud-mask requires an image path");
+        }
+        else if (a == L"--cloud-mask-area")
+        {
+            auto &area = o.cloudMaskArea;
+            area.x = std::stof(next());
+            area.y = std::stof(next());
+            area.z = std::stof(next());
+            area.w = std::stof(next());
+            if (!std::isfinite(area.x) || !std::isfinite(area.y)
+                || !std::isfinite(area.z) || !std::isfinite(area.w) || area.z <= 0 || area.w <= 0)
+                throw std::runtime_error("--cloud-mask-area requires X Z and positive width depth in metres");
+            maskAreaSet = true;
+        }
         else if (a == L"--cloud-layer-file")
         {
             o.cloudLayerFile = next();
@@ -175,8 +202,8 @@ cirrus::Options arguments()
         {
             o.cameraPath = ascii(next());
             if (o.cameraPath != "pan" && o.cameraPath != "cut" && o.cameraPath != "tower-orbit"
-                && o.cameraPath != "walk")
-                throw std::runtime_error("Camera path must be pan, cut, tower-orbit or walk");
+                && o.cameraPath != "walk" && o.cameraPath != "cruise")
+                throw std::runtime_error("Camera path must be pan, cut, tower-orbit, walk or cruise");
         }
         else if (a == L"--sun-elevation")
         {
@@ -303,6 +330,8 @@ cirrus::Options arguments()
         || !std::isfinite(o.azimuth) || o.azimuth < -180 || o.azimuth > 180
         || !std::isfinite(o.exposure) || o.exposure < 0.05f || o.exposure > 10)
         throw std::runtime_error("Invalid time step, sun, exposure or debug view");
+    if (maskAreaSet && o.cloudMaskFile.empty())
+        throw std::runtime_error("--cloud-mask-area requires --cloud-mask");
     if (!o.soloTextureCloud.empty() && (!o.clouds || !o.textureCloudLayers))
         throw std::runtime_error("--cloud-layer-only requires cloud layers to be enabled");
     if (o.debugView < 0 || o.debugView >= static_cast<int>(cirrus::DebugView::Count))
@@ -322,6 +351,10 @@ cirrus::Options arguments()
         throw std::runtime_error("Invalid world position, day length or model scale");
     if (manualSun && (o.timeOfDay >= 0 || dayLengthSet))
         throw std::runtime_error("Choose a solar time or manual sun angles");
+    if (o.camera.empty() && o.cameraPath == "cruise")
+        o.camera = "cloud-sea";
+    if (o.cameraPath == "cruise" && o.camera != "cloud-sea")
+        throw std::runtime_error("The cruise path requires --camera cloud-sea");
     if (o.camera.empty())
     {
         bool typicalLaunch = !o.headless && o.capture.empty() && o.recordDirectory.empty()
@@ -350,9 +383,9 @@ cirrus::Options arguments()
     if (!explorationCamera && o.camera != "valley" && o.camera != "clouds" && o.camera != "overview"
         && o.camera != "inside" && o.camera != "shadows" && o.camera != "formations"
         && o.camera != "vortex" && o.camera != "tower-close" && o.camera != "tower-side"
-        && o.camera != "tower-inside")
+        && o.camera != "tower-inside" && o.camera != "cloud-sea")
         throw std::runtime_error(
-            "Unknown camera. Use walk, fly, valley, clouds, overview, inside, shadows, "
+            "Unknown camera. Use walk, fly, valley, clouds, overview, cloud-sea, inside, shadows, "
             "formations, vortex, tower-close, tower-side or tower-inside");
     if (!o.recordDirectory.empty() && !o.capture.empty())
         throw std::runtime_error("Choose --capture or --record");

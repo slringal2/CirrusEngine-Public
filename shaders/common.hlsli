@@ -9,6 +9,13 @@
 
 static const bool CUMULUS_CLOUDS = CIRRUS_CUMULUS_CLOUDS != 0;
 
+// 低い太陽を見下ろす通常の雲海。C++側で成立を確認した条件だけを定数にする。
+// 特殊雲・近景ボクセル・高層の薄雲があるときは汎用版を使う。
+#ifndef CIRRUS_DAWN_SEA
+#define CIRRUS_DAWN_SEA 0
+#endif
+static const bool DAWN_SEA = CIRRUS_DAWN_SEA != 0;
+
 // ワールド座標・距離の単位はm。地表の原点を y=0 とする球形の惑星を使う。
 static const float PI = 3.14159265359;
 static const float PLANET_RADIUS = 6360000.0;
@@ -50,14 +57,15 @@ cbuffer Frame : register(b0)
     float4 ShadowRegion;     // xy: 雲影範囲のXZ中心、z: 幅[m]、w: テクスチャ解像度
     float4 RenderSize;       // xy: 雲の描画サイズ、z: 視線サンプル数、w: 光サンプル数
     float4 Controls;         // デバッグ表示、稲妻の強さ、雲影有効、雲有効
-    float4 Atmosphere;       // x: エアロゾル倍率、z: 遠方距離[m]
+    float4 Atmosphere;       // x: エアロゾル倍率、y: 雲海の補間率、z: 遠方距離[m]、w: 日中の雲海の重み
     float4 TextureInspection; // x: 断面位置[0,1]、y: 法線軸、z: プレビュー左端[pixel]
     float4 WeatherEffects;    // 地面の濡れ[0,1]、風速X/Z[m/s]、雨粒の有効フラグ
     float4 LightningSource;   // xyz: 放電の始点[m]、w: 枝形状のシード
     float4 LightningTarget;   // xyz: 落雷地点[m]、w: 放電からの経過時間[s]
     float4 CloudPerformance;  // xy: 雲影生成後の風の移動量[m]、z: 照明共有、w: 雲影の経過秒
     float4 Checkerboard;      // x: 0=全画素 / 1=2相 / 2=4相、y: 位相、zw: 生バッファのサイズ
-    float4 WorldRendering;    // x: exploration / reversed Z, y: near shadows, z: solar clock
+    float3 WorldRendering;    // x: exploration / reversed Z, y: near shadows, z: solar clock
+    float CloudSeaBlend;      // C++ worldRendering.w。0: 従来の雲海、1: 滑らかな雲塊と局所的な房
     float4 FormationControls; // 領域数, 強度, 回転の積算位相[s], フレームの回転位相差[s]
     float4 FormationLayer;    // 体積雲の雲底・雲頂、雲影の投影面、薄層込みの影の上端[m]
     CloudFormation Formations[24];
@@ -78,6 +86,7 @@ cbuffer Frame : register(b0)
     float4 TextureCloudRegions;
     // xy: material-space XZ centre [m], z: reciprocal span [1/m], w: horizontal cell [m].
     float4 LightDensityRegion;
+    float4 CloudMaskArea; // xy: 中心の世界XZ[m]、zw: 幅と奥行きの逆数。z=0で無効
 };
 
 Texture3D<float4> BaseNoise : register(t0);
@@ -114,6 +123,7 @@ Texture2D<float4> CloudTypeTexture1 : register(t46);
 Texture2D<float4> CloudTypeTexture2 : register(t47);
 Texture2D<float> HighCloudTypeMap : register(t48);
 Texture2D<float> HighCloudCoverageMap : register(t49);
+Texture2D<float> CloudMask : register(t53);
 SamplerState LinearClamp : register(s0);
 SamplerState LinearWrap : register(s1);
 SamplerComparisonState ShadowCompare : register(s2);
@@ -311,7 +321,23 @@ float3 sunTransmittance(float3 p)
 float cumulusAmount()
 {
     // 降水の少ない天候で、雲塊が上へ盛り上がる形を強める。
+    if (DAWN_SEA)
+        return 0;
     return smoothstep(0.38, 0.88, Weather.x) * (1 - smoothstep(0.18, 0.67, Weather.y));
+}
+
+// 風や渦の変位前の世界座標で、PNGを指定範囲に一度だけ貼る。
+// 画像の上は+Z。範囲外は白と同じ扱い。黒で消し、灰色で光学厚を減らす。
+float cloudMaskAt(float2 worldXZ)
+{
+    if (DAWN_SEA)
+        return 1;
+    float keep = 1;
+    float2 uv = (worldXZ - CloudMaskArea.xy) * CloudMaskArea.zw * float2(1, -1) + 0.5;
+    [branch]
+    if (CloudMaskArea.z > 0 && all(uv >= 0) && all(uv <= 1))
+        keep = CloudMask.SampleLevel(LinearClamp, uv, 0);
+    return keep;
 }
 
 float4 cloudPlacement(float2 advectedXZ)
@@ -355,6 +381,7 @@ struct CloudBodySample
     float profile;
     float threshold;
     float localHeight;
+    float quiet; // 日中の滑らかな面で1、発達した頂・斜面と他の天候では0
 };
 
 // 上昇域の肩で、上下の房の間に雲水を残す。空域・薄い柱・雲底・雲頂への寄与は消える。
@@ -454,6 +481,21 @@ void bendConvectiveTop(inout float3 material, inout float h, float convection)
     h += dy / CloudLayer.y;
 }
 
+// 配置マップの雲頂高度から、その柱での房の成長度を読み取る。
+// Classic と Cumulus で同じ相対高度を使い、層の厚みを変更しても形を保つ。
+float cloudDeckGrowth(float ceiling)
+{
+    return smoothstep(0.47, 0.80, ceiling);
+}
+
+// 雲海の房の下だけを連結する。局所的な雲底から雲頂までを正規化した高さを使い、
+// 上部の抜けと F10 で被覆率を下げたときの隙間は残す。雲影・近景・遠景で共通。
+float cloudDeckFloor(float localHeight, float coverage)
+{
+    float sheet = Atmosphere.y * smoothstep(0.72, 0.97, coverage);
+    return 0.62 * sheet * (1 - smoothstep(0.22, 0.62, localHeight));
+}
+
 CloudBodySample cumulusCloudShape(
     float3 shapePosition, float h, float4 placement, float cumulus)
 {
@@ -467,6 +509,12 @@ CloudBodySample cumulusCloudShape(
     float bottom = smoothstep(0, lerp(0.055, 0.075, cumulus), localHeight);
     float crownStart = lerp(lerp(0.20, 0.38, type), 0.66, cumulus);
     float crownEnd = lerp(lerp(0.46, 0.98, type), 1.0, cumulus);
+    // 雲海では配置マップに上昇域の高さが入っている。通常の雲種による
+    // 雲頂の圧縮を二重に掛けず、F4で切り替えても大きな房を同じ場所に残す。
+    float deck = Atmosphere.y;
+    float growth = cloudDeckGrowth(placement.a);
+    crownStart = lerp(crownStart, lerp(0.75, 0.59, growth), deck);
+    crownEnd = lerp(crownEnd, 1, deck);
     float profile = bottom * (1 - smoothstep(crownStart, crownEnd, localHeight));
     float threshold = 1 - coverage;
     // 形状ノイズの最大値は1。被覆率と高度だけで空なら、3Dノイズを読まない。
@@ -479,11 +527,13 @@ CloudBodySample cumulusCloudShape(
     float4 base = BaseNoise.SampleLevel(LinearWrap,
                                       shapePosition * 0.000115 + float3(0.13, 0.27, 0.38), 0);
     float crest = dot(base.ba, float2(0.60, 0.40));
+    float relief = max(cumulus, deck * lerp(0.19, 1.0, growth));
     profile = bottom * (1 - smoothstep(crownStart, crownEnd,
-                                       localHeight + crownInset(localHeight, crest, cumulus)));
+                                       localHeight + crownInset(localHeight, crest, relief)));
     float billows = dot(base.gba, float3(0.15, 0.50, 0.35));
     float envelope = saturate(base.r + (billows - 0.44) * 0.42 + 0.065);
     envelope = lerp(envelope, 0.09 + 0.91 * envelope, cumulus);
+    envelope = max(envelope, cloudDeckFloor(localHeight, coverage));
     // Cumulus の内部はこの直前の補強で連続する。雲内の飛行時にも外縁が見える密度を使う。
     result.shape = envelope * profile;
     result.profile = profile;
@@ -517,6 +567,7 @@ CloudBodySample cloudBodyShape(float3 shapePosition, float h, float4 placement, 
     CloudBodySample result = (CloudBodySample)0;
     // 配置と密度を一緒に曲げたあと、内部ノイズに従来の小さな傾きを加える。
     float noiseShear = CUMULUS_CLOUDS ? lerp(1, 0.55, convection) : 1;
+    noiseShear *= 1 - 0.78 * Atmosphere.y;
     // The bulk downwind motion already comes from the weather. Ease off the
     // fixed noise shear at the crown so each puff can keep a rounded tip.
     float shearHeight = h;
@@ -533,6 +584,12 @@ CloudBodySample cloudBodyShape(float3 shapePosition, float h, float4 placement, 
     float type = lerp(saturate((placement.a - 0.46) / 0.52), Weather.x, convection);
     float crownStart = lerp(lerp(0.20, 0.38, type),
                             lerp(placement.b, placement.a, 0.64), convection);
+    // 雲海の低い部分では厚みを上面まで保ち、高く持ち上がる柱にだけ
+    // 丸い側面を広く取る。雲底や通常天候の高度分布は変えない。
+    float deck = Atmosphere.y;
+    float growth = cloudDeckGrowth(placement.a);
+    float shoulder = lerp(0.75, 0.59, growth);
+    crownStart = lerp(crownStart, lerp(placement.b, placement.a, shoulder), deck);
     float bottom = smoothstep(placement.b, placement.b + 0.055, h);
     float top = 1 - smoothstep(crownStart, placement.a, h);
     float profile = bottom * top;
@@ -542,10 +599,17 @@ CloudBodySample cloudBodyShape(float3 shapePosition, float h, float4 placement, 
         return result;
 
     shapePosition.xz *= CloudShapeTuning.x;
-    shapePosition.y *= lerp(1.5, 0.9, type);
+    // 雲頂高度で鉛直倍率を変えると、隣接する柱が数百m離れたノイズを読み、
+    // 房の斜面に筋ができる。日中の雲海では一定の縮尺で3Dの塊をつなぐ。
+    float daylight = DAWN_SEA ? 0 : Atmosphere.w;
+    // 日中の重みとは独立したつまみ。0%でも日中の照明や縦の縮尺は保つ。
+    // G は発達した頂・斜面ほど大きい。平坦な面ほど細部を強く抑える。
+    float quiet = daylight * CloudSeaBlend * (1 - placement.g);
+    result.quiet = quiet;
+    shapePosition.y *= lerp(lerp(1.5, 0.9, type), 1.06, daylight);
     // 低周波の変位で大きな雲塊を曲げ、中間スケールのWorleyで大小の膨らみを付ける。
     float3 warp = BaseNoise.SampleLevel(LinearWrap, shapePosition * 0.00018 + 0.37, 1).gba - 0.5;
-    shapePosition += warp * 340.0;
+    shapePosition += warp * lerp(340.0 - deck * lerp(225.0, 70.0, growth), 92.0 - 55.0 * quiet, daylight);
     float base = BaseNoise.SampleLevel(LinearWrap,
                                        shapePosition * 0.000115 + float3(0.13, 0.27, 0.38), 0).r;
     // Worleyが最大値を取っても閾値に届かない点では、そのテクスチャを読む必要がない。
@@ -556,26 +620,44 @@ CloudBodySample cloudBodyShape(float3 shapePosition, float h, float4 placement, 
     float width = footprint * max(1, CloudShapeTuning.x);
     // Preserve the large lobe silhouette. Modulate its shoulder gently, and
     // blend back to the filtered parent as it gets smaller than a pixel.
-    float crown = 0.30 * convection * saturate(CloudShapeTuning.y)
+    // 層積雲では鉛直対流と独立して表面だけを削る。既存のノイズ参照を共有し、
+    // 背の高い積雲に必要な風下の房の再サンプルは増やさない。
+    float relief = max(convection, deck * lerp(0.19, 1.0, growth));
+    // 低くなだらかな場所では大きな親の輪郭だけを残す。雲頂や側面は
+    // そのまま細かく削り、急に帯が現れないように配置マップで連続的に混ぜる。
+    float dayRelief = (0.51 + 0.26 * growth) * (1 - CloudSeaBlend) + 0.86 * CloudSeaBlend;
+    relief = lerp(relief, dayRelief, daylight) - 0.60 * quiet;
+    float crown = 0.30 * relief * saturate(CloudShapeTuning.y)
                   * smoothstep(0.20, 0.60, localHeight)
                   * (1 - smoothstep(130, 320, width));
-    float upperEnvelope = supportCloudInterior(saturate(base + 0.371), coreWeight);
+    // 詳細評価で足す下層を上限にも含め、空区間の判定で雲底を飛ばさない。
+    float deckFloor = cloudDeckFloor(localHeight, placement.r);
+    // 水平な部分では大きな雲の芯をつなぎ、房の側面ほどノイズで深く削る。
+    float sheet = smoothstep(0.74, 0.96, placement.r);
+    float shelter = deck * (1 - growth) * sheet;
+    float support = lerp(0.57 * shelter, sheet * (0.48 - 0.19 * growth), daylight);
+    deckFloor = max(deckFloor, support);
+    float upperEnvelope = max(supportCloudInterior(saturate(base + 0.371), coreWeight), deckFloor);
     if (upperEnvelope * profile <= threshold)
         return result;
     // At the standard scale RGB have 333/167/83 m spacing. Filter the distance
     // fields before extracting lobes. Filtering the binary cloud test would
     // erase the smaller children abruptly at a mip boundary.
-    float lod = cloudDetailLod(width, 0.00075) * convection;
+    float lod = cloudDetailLod(width, 0.00075) * relief;
     float3 billows = DetailNoise.SampleLevel(LinearWrap, shapePosition * 0.00075, lod).rgb;
     float cells = dot(billows, float3(0.55, 0.30, 0.15));
+    // 静かな面にも大きなうねりは残す。日中2倍のとき R の間隔は約667 m。
+    // G/B の小さな房は、発達した雲頂とその輪郭に向かって徐々に戻す。
+    cells = lerp(cells, billows.r, quiet);
     float lobes = classicCrownLobes(billows);
-    cells = lerp(cells, lobes, crown);
+    cells = lerp(cells, lobes, crown * (1 - quiet));
     // Valleys lower the local top; a seed centre extends only as far as
     // the mapped ceiling. Therefore the unmodified profile is an upper bound.
-    float inset = depth * crownInset(localHeight, cells, convection);
+    float inset = depth * crownInset(localHeight, cells, relief);
     profile = bottom * (1 - smoothstep(crownStart, placement.a, h + inset));
-    float envelope = saturate(base + (cells - 0.43) * 0.65);
-    float shape = supportCloudInterior(envelope, coreWeight) * profile;
+    // 滑らかな面では、親となるWorleyセルの振幅も少し弱める。
+    float envelope = saturate(base + (cells - 0.43) * (0.65 - 0.39 * quiet));
+    float shape = max(supportCloudInterior(envelope, coreWeight), deckFloor) * profile;
     result.localHeight = localHeight;
     result.density = saturate(remap01(shape, threshold, 1) * 2.1);
     result.shapePosition = shapePosition;
@@ -674,6 +756,10 @@ BackgroundCloudSample unmixedCloudShape(float3 p, float h, float footprint, out 
         float3 material = p - float3(Wind.x, 0, Wind.y);
         float convection = cumulusAmount();
         bendConvectiveTop(material, h, convection);
+        // 風で上部だけを流す。実際の移流に対する相対的なずれなので、風速ゼロでは曲げない。
+        // 視線・光・雲影で同じ列を読むように配置サンプルより前で変位させる。
+        material.xz -= WeatherEffects.yz * (Atmosphere.y * min(CloudLayer.y * 0.009, 15.0)
+                                           * smoothstep(0.28, 0.89, h));
         float4 column = cloudPlacement(material.xz);
         float2 wind = WeatherEffects.yz;
         float speed = length(wind);
@@ -724,6 +810,14 @@ float detailCloudBody(CloudBodySample background, float footprint)
         return detailCumulusCloud(background, footprint, baseFray);
 
     // 表面の凹凸と薄い縁を別の周波数で削り、密度の高い中心を残す。
+    // 静かな領域では細部の平均的な侵食だけを使い、2回の3D参照を省く。
+    // 全体の密度まで上がると平坦な白い板になるため、侵食そのものは残す。
+    float detailWeight = 1 - background.quiet;
+    float meanCut = 0.26 * (1 - background.density * 0.55);
+    [branch]
+    if (detailWeight <= 0)
+        return remap01(background.density, meanCut * CloudShapeTuning.y, 1);
+
     float3 detailPosition = background.shapePosition - float3(0, Wind.z, 0);
     float3 noise = DetailNoise.SampleLevel(LinearWrap, detailPosition * 0.0022 + background.warp * 0.17,
                                           cloudDetailLod(footprint, 0.0022)).rgb;
@@ -744,6 +838,7 @@ float detailCloudBody(CloudBodySample background, float footprint)
         fine = lerp(fineNoise, fine, fineBlend);
     }
     float edgeErosion = (erosion * 0.38 + (1 - fine) * 0.10) * (1 - background.density * 0.55);
+    edgeErosion = lerp(edgeErosion, meanCut, background.quiet);
     return remap01(background.density, edgeErosion * CloudShapeTuning.y, 1);
 }
 
@@ -835,7 +930,7 @@ BackgroundCloudSample sampleBackgroundCloud(float3 p, float h, bool useCameraWar
     }
 
     [branch]
-    if (useCameraWarp && NearCloudParams.y > 0)
+    if (!DAWN_SEA && useCameraWarp && NearCloudParams.y > 0)
     {
         float3 offset = p - CameraTime.xyz;
         float radius = NearCloudParams.w;
@@ -863,7 +958,10 @@ float2 cloudDensitySample(float3 p, bool detail, float footprint = 0)
     float h = (height - CloudLayer.x) / CloudLayer.y;
     BackgroundCloudSample background = sampleBackgroundCloud(p, h, true, footprint);
     float density = detail ? detailBackgroundCloud(background, footprint) : background.density;
-    return compositeFormationDensity(p, height, h, detail, density * CloudLayer.w);
+    // 入道雲・渦を合成した後に適用する。高度の重心は変えない。
+    float2 cloud = compositeFormationDensity(p, height, h, detail, density * CloudLayer.w);
+    cloud.x *= cloudMaskAt(p.xz);
+    return cloud;
 }
 
 float cloudDensity(float3 p, bool detail, float footprint = 0)

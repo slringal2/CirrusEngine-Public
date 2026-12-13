@@ -181,11 +181,11 @@ float lightOpticalDepth(float3 p, float localDensity, out float sunwardFalloff,
     // 光路が最初の3区間を越すとき、先頭4区間を正の4点Gauss–Radau則でまとめる。
     // 原点は既知。約345 mの光路に新規3点で6次までの密度勾配を積分する。
     float nearSpan = 35 * (1 + growth + growth * growth + growth * growth * growth);
-    bool combineNear = CloudPerformance.z > 0.5 && distance > 35 * (1 + growth + growth * growth);
+    bool combineNear = (DAWN_SEA || CloudPerformance.z > 0.5) && distance > 35 * (1 + growth + growth * growth);
     bool mergeLastSteps = CloudSampling.z > 0.5;
     int first = combineNear ? 1 : 0;
     int steps = (int)RenderSize.w - (mergeLastSteps ? 1 : 0);
-    bool filterLight = CloudSampling.y > 0.5 && CloudPerformance.z > 0.5;
+    bool filterLight = CloudSampling.y > 0.5 && (DAWN_SEA || CloudPerformance.z > 0.5);
     float nearLength = min(nearSpan, distance);
     float stepLength = combineNear ? 35 * growth * growth * growth * growth : 35;
     float begin = combineNear ? nearLength * 0.0625 : 0;
@@ -283,7 +283,7 @@ bool sharedIntegratedLight(float3 p, float h, float density, bool filtered, floa
     float2 testUV = wide ? horizonUV : uv;
     if (any(testUV <= 0.008) || any(testUV >= 0.992) || h <= 0 || h >= 1)
         return false;
-    if (NearCloudParams.y > 0)
+    if (!DAWN_SEA && NearCloudParams.y > 0)
     {
         // Reject a secondary ray that could see the camera-local deformation, even
         // when the eye sample itself is outside its radius.
@@ -362,7 +362,14 @@ float3 cloudSkyAmbient()
     float moonAltitude = smoothstep(0.025, 0.20, -SunDirection.y);
     float3 moonlight = float3(0.018, 0.042, 0.080) * (0.55 * WorldRendering.z * moonAltitude)
                        * lerp(1, 0.42, Weather.z);
-    return SkyAmbient.Load(int3(1, 0, 0)).rgb + moonlight;
+    // 低い太陽から直接届く赤い光に対し、雲の隙間へ回り込むのは青い天空光。
+    // 半球の積分値を基準に、明け方と夕暮れの層積雲での多重散乱を近似する。
+    float3 ambient = SkyAmbient.Load(int3(1, 0, 0)).rgb;
+    float dusk = Atmosphere.y * smoothstep(-0.075, 0.01, SunDirection.y)
+                 * (1 - smoothstep(0.02, 0.22, SunDirection.y));
+    float luminance = dot(ambient, float3(0.2126, 0.7152, 0.0722));
+    ambient += dusk * luminance * float3(0.60, 1.65, 2.75);
+    return ambient + moonlight;
 }
 
 // Probe the density change along the sun over a single lobe. The warped
@@ -386,7 +393,17 @@ float3 shadeCloud(float3 p, float2 cloud, float tau, float skyVisibility, float2
 {
     float density = cloud.x, h = cloud.y;
     float3 sunlight = SolarExposure.rgb * sunTransmittance(p) * response.x;
+    // 低角度の直射光は雲頂の光が通る側に残し、陰の暖色を弱める。
+    float grazing = Atmosphere.y * (1 - smoothstep(0.02, 0.20, SunDirection.y));
+    sunlight *= lerp(1, 0.21 + 0.79 / (1 + tau * 1.9), grazing);
     skyAmbient *= response.y;
+    // 太陽側の光路と真上の空の両方が開けた肩に白い光を残す。
+    // 日陰では天空光の青みを残し、直射の暖色が奥まで回り込むのを抑える。
+    float daylight = Atmosphere.w;
+    float light = exp(-tau) * lerp(0.30, 1, skyVisibility);
+    float3 sunTint = lerp(float3(0.90, 1.00, 1.12), 1, smoothstep(0.29, 0.58, SunDirection.y));
+    sunlight *= lerp(1, sunTint * lerp(0.57, 1.48, light), daylight);
+    skyAmbient *= lerp(1, float3(0.69, 0.84, 1.11) * lerp(0.60, 1.16, light), daylight);
     // The first sunward density sample is denser than the eye sample inside a
     // sheltered fold. Extra attenuation belongs in the scattered sunlight;
     // skylight still fills the pocket. Thin edges and deep interiors fade out.
@@ -597,6 +614,7 @@ void accumulateTextureClouds(TextureCloudHits hits, inout int next, float before
                              float3 rayDx, float3 rayDy, float3 skyAmbient, float cutoff,
                              inout CloudAccumulation accumulated)
 {
+#if !CIRRUS_DAWN_SEA
     [loop]
     while (next < hits.count && accumulated.transmittance >= cutoff)
     {
@@ -619,15 +637,16 @@ void accumulateTextureClouds(TextureCloudHits hits, inout int next, float before
         }
         ++next;
     }
+#endif
 }
 
 // 地形と視錐台の奥面で切った遠景雲の区間。
 float2 cloudSegment(float3 ray, float scene)
 {
-    float margin = 430 * NearCloudParams.y;
+    float margin = DAWN_SEA ? 0 : 430 * NearCloudParams.y;
     float2 outer = cloudShellRoots(CameraTime.xyz, ray, CloudLayer.x + CloudLayer.y + margin);
     float2 inner = cloudShellRoots(CameraTime.xyz, ray, CloudLayer.x - margin);
-    float firstDistance = nearCloudRayEnd(ray);
+    float firstDistance = DAWN_SEA ? 0 : nearCloudRayEnd(ray);
     float lastDistance = min(scene, MAX_CLOUD_DISTANCE);
     float start = max(outer.x, firstDistance), end = min(outer.y, lastDistance);
     if (inner.y > inner.x)
@@ -643,6 +662,8 @@ float2 cloudSegment(float3 ray, float scene)
     bool hit = end > start && CloudLayer.z > 0 && CloudLayer.w > 0;
     if (!hit)
         end = start;
+    if (DAWN_SEA)
+        return float2(start, end);
     [loop]
     for (int i = 0; i < (int)FormationControls.x; ++i)
     {
@@ -677,7 +698,7 @@ float3 cloudSurfaceOffset(float3 p, float h, float pixelWidth, float amount)
 }
 
 float coarseCloudStep(float3 p, float distance, float surface, out float height,
-                      out float h, out BackgroundCloudSample background)
+                      out float h, out BackgroundCloudSample background, out float mask)
 {
     height = altitude(p);
     h = (height - CloudLayer.x) / CloudLayer.y;
@@ -689,12 +710,18 @@ float coarseCloudStep(float3 p, float distance, float surface, out float height,
     [branch]
     if (surface > 0 && h > 0.10 && pixelWidth < 52)
     {
-        shapePoint += cloudSurfaceOffset(p, h, pixelWidth, surface);
+        // SEA BLEND を上げるほど、低い面の渦を弱めて高い房に集める。
+        float broad = 0.60 + 0.40 * smoothstep(0.38, 0.64, h);
+        float crests = smoothstep(0.46, 0.70, h);
+        float strength = lerp(1, broad * (1 - CloudSeaBlend) + crests * CloudSeaBlend, Atmosphere.y);
+        shapePoint += cloudSurfaceOffset(p, h, pixelWidth, surface * strength);
         sampleH = (altitude(shapePoint) - CloudLayer.x) / CloudLayer.y;
     }
     background = sampleBackgroundCloud(shapePoint, sampleH, true, pixelWidth);
     float density = background.density * CloudLayer.w;
-    return compositeFormationDensity(p, height, h, false, density).x;
+    // 実際の光路上でマスクを1回読み、粗い判定と細部の積分で共有する。
+    mask = cloudMaskAt(p.xz);
+    return compositeFormationDensity(p, height, h, false, density).x * mask;
 }
 
 // 8点の重心が画素の中心となるサブピクセル列。チェッカー1周ごとに次の点へ進める。
@@ -729,8 +756,10 @@ CloudRayResult traceCloudRay(uint2 pixel)
     // 体積雲と薄層を別々に交差判定し、地形・川面・視錐台の奥面で切る。
     float2 interval = cloudSegment(ray, scene);
     float start = interval.x, end = interval.y;
-    TextureCloudHits layers = gatherTextureCloudHits(CameraTime.xyz, ray, nearCloudRayEnd(ray),
-                                                     min(scene, MAX_CLOUD_DISTANCE));
+    TextureCloudHits layers = (TextureCloudHits)0;
+    if (!DAWN_SEA)
+        layers = gatherTextureCloudHits(CameraTime.xyz, ray, nearCloudRayEnd(ray),
+                                        min(scene, MAX_CLOUD_DISTANCE));
     if (end <= start && layers.count == 0)
         return result;
     int nextLayer = 0;
@@ -745,7 +774,7 @@ CloudRayResult traceCloudRay(uint2 pixel)
     }
     int distantSteps = (int)RenderSize.z;
     // 視錐台のすぐ先も小さな歩幅で進み、近い雲塊から遠景へつなぐ。
-    bool nearView = NearCloudParams.x > 0 || NearCloudParams.y > 0;
+    bool nearView = !DAWN_SEA && (NearCloudParams.x > 0 || NearCloudParams.y > 0);
     // Nubis（2017）の角度別の配分。層を長く通る地平線側にサンプルを多く割く。
     if (stableSampling && !nearView)
         distantSteps = (int)(RenderSize.z * lerp(1, 0.65, smoothstep(0.15, 0.8, abs(ray.y))));
@@ -775,7 +804,8 @@ CloudRayResult traceCloudRay(uint2 pixel)
     float mu = dot(ray, SunDirection.xyz);
     // A low sun casts long, colored shadows. Restore the original sampling
     // gradually as it sets, and keep the original near the sun in the image.
-    bool fastMarch = CloudShapeTuning.z > 0.5 && !CUMULUS_CLOUDS && !CLASSIC_FAST
+    // 低い太陽では従来から budget と surface が0。斜光の長い影と積分間隔を保つ。
+    bool fastMarch = !DAWN_SEA && CloudShapeTuning.z > 0.5 && !CUMULUS_CLOUDS && !CLASSIC_FAST
                      && !nearView && FormationControls.x == 0 && Controls.y < 0.002;
     float budget = fastMarch ? smoothstep(0.14, 0.26, SunDirection.y)
                                * (1 - smoothstep(0.84, 0.965, mu)) : 0;
@@ -787,7 +817,7 @@ CloudRayResult traceCloudRay(uint2 pixel)
     float eyeHeight = altitude(CameraTime.xyz);
     float gap = max(CloudLayer.x - eyeHeight, eyeHeight - CloudLayer.x - CloudLayer.y);
     float surface = fastMarch ? smoothstep(0.14, 0.26, SunDirection.y) * smoothstep(1100, 1600, gap)
-                                * cumulusAmount() * saturate(CloudShapeTuning.y) : 0;
+                                * max(cumulusAmount(), 0.36 * Atmosphere.y) * saturate(CloudShapeTuning.y) : 0;
     float2 phases = cloudPhases(mu);
     float3 skyAmbient = cloudSkyAmbient();
     float cachedTau = 0, cachedSkyVisibility = 1, cachedDensity = 0, cachedDistance = -1e9;
@@ -824,9 +854,9 @@ CloudRayResult traceCloudRay(uint2 pixel)
                             : min(remainingDistance, max(minStep, baseStep * exp2(-refinement)));
         float t = cursor + (fineStep ? 0.5 : jitter) * ds;
         float3 p = CameraTime.xyz + ray * t;
-        float height, backgroundHeight;
+        float height, backgroundHeight, mask;
         BackgroundCloudSample background;
-        float coarse = coarseCloudStep(p, t, surface, height, backgroundHeight, background);
+        float coarse = coarseCloudStep(p, t, surface, height, backgroundHeight, background, mask);
 
         // Bauer (2019), slide 50. 粗い形状に当たった区間を同じ始点から最大3回二分する。
         [loop]
@@ -838,7 +868,7 @@ CloudRayResult traceCloudRay(uint2 pixel)
             ds = max(minStep, ds * exp2(-levels));
             t = cursor + jitter * ds;
             p = CameraTime.xyz + ray * t;
-            coarse = coarseCloudStep(p, t, surface, height, backgroundHeight, background);
+            coarse = coarseCloudStep(p, t, surface, height, backgroundHeight, background, mask);
         }
         float segmentStart = cursor;
         cursor = fineStep && i + 1 == fineSteps ? start + fineDistance : cursor + ds;
@@ -863,6 +893,7 @@ CloudRayResult traceCloudRay(uint2 pixel)
         float backgroundDensity = detailBackgroundCloud(background, footprint) * CloudLayer.w;
         float2 cloudSample = compositeFormationDensity(p, height, backgroundHeight, true,
                                                        backgroundDensity);
+        cloudSample.x *= mask;
         float density = cloudSample.x;
         if (density < 0.001)
         {
@@ -886,7 +917,7 @@ CloudRayResult traceCloudRay(uint2 pixel)
         float densityTolerance =
             cachedFromVolume ? max(0.025, density * 0.12) : max(0.04, density * 0.2);
         densityTolerance *= 1 + 0.9 * screened;
-        bool reuseLighting = (CloudPerformance.z > 0.5 || fastLighting) && haveLighting
+        bool reuseLighting = (DAWN_SEA || CloudPerformance.z > 0.5 || fastLighting) && haveLighting
                              && (!CUMULUS_CLOUDS || (i & 1) != 0)
                              && (!cachedFromVolume || allowSharedOcclusion)
                              && t - cachedDistance < reuseDistance
@@ -928,7 +959,7 @@ CloudRayResult traceCloudRay(uint2 pixel)
                 if (!CUMULUS_CLOUDS)
                     cachedSkyVisibility = classicSkyVisibility(p, density);
             }
-            if (CloudPerformance.z > 0.5 || fastLighting)
+            if (DAWN_SEA || CloudPerformance.z > 0.5 || fastLighting)
             {
                 // 太陽に沿う方向微分 d(tau)/ds = -sigma_t を初期勾配に使う。次の
                 // 実測点からは横ずれや天空光も含む割線勾配へ切り替える。空隙・光源
@@ -953,7 +984,11 @@ CloudRayResult traceCloudRay(uint2 pixel)
         float sunTau = max(lightingEstimate.x, 0);
         float sky = saturate(lightingEstimate.y);
         float2 response = 1;
+        // 雲海の細かい明暗は光が直接届く肩だけに残す。谷の陰影は光学厚に任せる。
+        float lobe = smoothstep(0.40, 0.64, backgroundHeight);
         float surfaceLight = budget * surface * smoothstep(0.09, 0.35, backgroundHeight)
+                             * (1 - background.body.quiet)
+                             * lerp(1, (0.52 + 0.48 * lobe) * saturate(1 - 0.55 * sunTau), Atmosphere.y)
                              * (1 - smoothstep(2, 8, lightingEstimate.x))
                              * (1 - smoothstep(24, 54, footprint));
         [branch]
@@ -1062,8 +1097,8 @@ void TemporalCS(uint3 id : SV_DispatchThreadID)
         float2 interval = cloudSegment(ray, scene);
         nearSun = fourPhase && dot(ray, SunDirection.xyz) > 0.995;
         if (Controls.w < 0.5 || (interval.y <= interval.x
-            && !hasTextureCloudInterval(CameraTime.xyz, ray, nearCloudRayEnd(ray),
-                                        min(scene, MAX_CLOUD_DISTANCE))))
+            && (DAWN_SEA || !hasTextureCloudInterval(CameraTime.xyz, ray, nearCloudRayEnd(ray),
+                                                     min(scene, MAX_CLOUD_DISTANCE)))))
         {
             CloudOutput[pixel] = current;
             MetadataOutput[pixel] = meta;
@@ -1161,6 +1196,14 @@ void TemporalCS(uint3 id : SV_DispatchThreadID)
     float valid = PreviousWind.w;
     if (previousClip.w <= 0 || any(previousUV < 0.002) || any(previousUV > 0.998))
         valid = 0;
+    // 画面外と履歴無効の未計算画素は、前フレームの深度・色を読む前に修復へ送る。
+    if (DAWN_SEA && !traced && valid == 0)
+    {
+        CloudOutput[pixel] = current;
+        MetadataOutput[pixel] = meta;
+        ReconstructionOutput[pixel] = 2;
+        return;
+    }
     int2 historyPixel = clamp(int2(previousUV * RenderSize.xy), 0, int2(RenderSize.xy) - 1);
     // 縁では深度・色・年齢を同じ1画素から読む。透明な空と厚い雲を補間しない。
     float2 oldMeta = detailEdge ? HistoryMetadata.Load(int3(historyPixel, 0))

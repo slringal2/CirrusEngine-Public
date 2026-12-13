@@ -17,7 +17,8 @@ WeatherState blend(const WeatherState &a, const WeatherState &b, float t)
             f(a.cloudBase, b.cloudBase), f(a.cloudThickness, b.cloudThickness),
             f(a.cloudType, b.cloudType), f(a.precipitation, b.precipitation),
             f(a.humidity, b.humidity),   f(a.fogDensity, b.fogDensity),
-            f(a.windX, b.windX),         f(a.windZ, b.windZ)};
+            f(a.windX, b.windX),         f(a.windZ, b.windZ),
+            f(a.cloudDeck, b.cloudDeck)};
 }
 }
 
@@ -35,6 +36,9 @@ WeatherState preset(WeatherKind kind)
         return {0.93f, 1.05f, 1150, 3900, 0.50f, 0.65f, 0.90f, 0.000062f, 21, 11};
     case WeatherKind::Storm:
         return {0.98f, 1.45f, 1000, 5900, 1.0f, 1.0f, 1.0f, 0.000095f, 34, 17};
+    case WeatherKind::CloudSea:
+        // 積雲の張り出し計算は使わず、雲頂の起伏は CloudMapCS で焼く。
+        return {1.0f, 1.46f, 1000, 1250, 0.36f, 0, 0.72f, 0.000032f, 16, 8, 1.0f};
     default:
         throw std::invalid_argument("Invalid weather preset");
     }
@@ -42,7 +46,8 @@ WeatherState preset(WeatherKind kind)
 
 std::string_view weatherName(WeatherKind kind)
 {
-    constexpr std::array names{"Clear", "Partly cloudy", "Overcast", "Rain", "Storm"};
+    constexpr std::array names{"Clear", "Partly cloudy", "Overcast", "Rain", "Storm", "Cloud sea"};
+    static_assert(names.size() == static_cast<size_t>(WeatherKind::Count));
     const auto i = static_cast<size_t>(kind);
     if (i >= names.size())
         throw std::invalid_argument("Invalid weather preset");
@@ -61,21 +66,23 @@ WeatherKind parseWeather(std::string_view name)
         return WeatherKind::Rain;
     if (name == "storm")
         return WeatherKind::Storm;
-    throw std::invalid_argument("Weather must be clear, partly, overcast, rain or storm");
+    if (name == "sea")
+        return WeatherKind::CloudSea;
+    throw std::invalid_argument("Weather must be clear, partly, overcast, rain, storm or sea");
 }
 
 bool valid(const WeatherState &s)
 {
     const std::array values{s.coverage,  s.density,       s.cloudBase, s.cloudThickness,
                             s.cloudType, s.precipitation, s.humidity,  s.fogDensity,
-                            s.windX,     s.windZ};
+                            s.windX,     s.windZ,         s.cloudDeck};
     for (float v : values)
         if (!std::isfinite(v))
             return false;
     return s.coverage >= 0 && s.coverage <= 1 && s.density >= 0 && s.cloudBase >= 100
            && s.cloudThickness >= 100 && s.cloudType >= 0 && s.cloudType <= 1
            && s.precipitation >= 0 && s.precipitation <= 1 && s.humidity >= 0 && s.humidity <= 1
-           && s.fogDensity >= 0;
+           && s.fogDensity >= 0 && s.cloudDeck >= 0 && s.cloudDeck <= 1;
 }
 
 WeatherSystem::WeatherSystem(WeatherKind kind, uint32_t seed)
@@ -206,9 +213,13 @@ void WeatherSystem::update(double seconds)
             if (autoElapsed_ >= autoInterval_)
             {
                 autoElapsed_ -= autoInterval_;
+                // 雲海は任意の撮影用プリセット。自動天候に戻したらまず曇天へつなぐ。
                 const int i = static_cast<int>(targetKind_);
                 const int step = (random() & 1) ? 1 : -1;
-                beginTransition(static_cast<WeatherKind>(std::clamp(i + step, 0, 4)), 25.0);
+                const int last = static_cast<int>(WeatherKind::Storm);
+                const auto next = targetKind_ == WeatherKind::CloudSea
+                    ? WeatherKind::Overcast : static_cast<WeatherKind>(std::clamp(i + step, 0, last));
+                beginTransition(next, 25.0);
                 autoInterval_ = 65.0 + (random() % 6000) / 100.0;
             }
         }

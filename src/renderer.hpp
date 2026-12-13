@@ -26,7 +26,8 @@ inline constexpr UINT cloudRegionTypeSlot = cloudTypeTextureSlot + static_cast<U
 inline constexpr UINT cloudRegionCoverageSlot = cloudRegionTypeSlot + 1;
 inline constexpr UINT lightDensitySlot = cloudRegionCoverageSlot + 1; // t50
 inline constexpr UINT repairWorkSlot = lightDensitySlot + 1, repairCountSlot = repairWorkSlot + 1;
-inline constexpr UINT shaderResourceCount = repairCountSlot + 1;
+inline constexpr UINT cloudMaskSlot = repairCountSlot + 1; // t53
+inline constexpr UINT shaderResourceCount = cloudMaskSlot + 1;
 using ShaderResources = std::array<ID3D11ShaderResourceView *, shaderResourceCount>;
 enum class Quality
 {
@@ -85,6 +86,7 @@ enum class DebugView
     CloudScalesMask,
     CloudRegionType,
     CloudRegionCoverage,
+    WorldCloudMask,
     Count
 };
 
@@ -118,6 +120,7 @@ struct Options
     WeatherKind weather = WeatherKind::PartlyCloudy;
     Quality quality = Quality::High;
     CloudStyle cloudStyle = CloudStyle::Classic;
+    std::optional<float> cloudSeaBlend; // 起動時の手動値 [0, 1]。未設定時は滑らかな雲海。
     float elevation = 28, azimuth = -26, exposure = 1.0f;
     bool headless = false, warp = false, checkShaders = false, ui = true, shadows = true,
          clouds = true;
@@ -152,6 +155,8 @@ struct Options
     std::string cameraPath;
     std::filesystem::path capture, shaderDirectory, assetsDirectory, cloudTextureDirectory;
     std::filesystem::path cloudLayerFile;
+    std::filesystem::path cloudMaskFile;
+    DirectX::XMFLOAT4 cloudMaskArea{0, 0, 10000, 10000}; // centre X/Z, width, depth [m]
     std::string soloTextureCloud;
     bool openWorld = false, vegetation = true;
     float timeOfDay = -1, spawnX = -6.1f, spawnZ = -37;
@@ -189,6 +194,7 @@ struct FrameData
     std::array<DirectX::XMFLOAT4, textureCloudLayerCount> textureCloudMaps;
     DirectX::XMFLOAT4 textureCloudRegions;
     DirectX::XMFLOAT4 lightDensityRegion;
+    DirectX::XMFLOAT4 cloudMaskArea;
 };
 
 static_assert(sizeof(FrameData) % 16 == 0, "D3D11 constant buffer alignment");
@@ -231,6 +237,8 @@ struct ShaderSet
         temporalCS, cloudAntialiasCS, aerialCS, grassPlacementCS, nearCloudIntegrateCS, screenLightingCS;
     ComPtr<ID3D11ComputeShader> fastClassicMarchCS, fastClassicTemporalCS, cloudOcclusionCS;
     CloudRepairShader fastClassicRepair;
+    ComPtr<ID3D11ComputeShader> dawnSeaMarchCS, dawnSeaTemporalCS;
+    CloudRepairShader dawnSeaRepair;
     std::array<CloudShaderSet, 2> cloudStyles;
     bool generalFourPhase = false;
     ComPtr<ID3D11InputLayout> geometryLayout, meshLayout;
@@ -287,6 +295,7 @@ class Renderer
     void makeCloudRawTargets(int phases);
     void prepareRepairWork();
     bool fastClassic() const;
+    bool canUseDawnSea() const;
     void setGeometryProjection(const DirectX::XMFLOAT4X4 &projection);
     void drawGeometry(bool shadow, bool localPass = false);
     void drawGrassShadow();
@@ -299,7 +308,9 @@ class Renderer
     void drawUi();
     void drawMainControls();
     void drawCloudSettings();
-    bool drawBaseCloudControls();
+    float cloudSeaBlend() const;
+    float defaultCloudSize() const;
+    bool drawBaseCloudControls(bool showSeaBlend);
     bool drawTextureCloudControls();
     void loadTextureCloudTypes();
     void drawFormationControls();
@@ -317,16 +328,17 @@ class Renderer
     struct CloudOverrides
     {
         // 値を設定した項目だけ天候プリセットの値を上書きする。
-        std::optional<float> coverage, density, base, thickness, type, scale, edgeDetail;
+        std::optional<float> coverage, density, base, thickness, type, scale, edgeDetail, seaBlend;
 
         bool active() const
         {
-            return coverage || density || base || thickness || type || scale || edgeDetail;
+            return coverage || density || base || thickness || type || scale || edgeDetail || seaBlend;
         }
     } cloudOverrides_;
     bool cloudSettingsOpen_ = false, textureCloudPage_ = false;
     std::vector<TextureCloudType> textureCloudTypes_;
     TextureCloudRegionMap cloudTypeMap_, cloudCoverageMap_;
+    TextureCloudRegionMap cloudMask_;
     std::array<TextureCloudLayerSettings, textureCloudLayerCount> textureCloudLayers_{};
     int soloTextureCloud_ = -1;
     bool importedCloudLayerMasks_ = false;
@@ -385,7 +397,7 @@ class Renderer
     bool pointerDown_ = false, pointerPressed_ = false;
     int pointerX_ = 0, pointerY_ = 0;
     float lastElevation_ = 0, lastLightning_ = 0;
-    float cachedAerosol_ = -1;
+    float cachedAerosol_ = -1, cachedCloudDeck_ = -1;
     uint64_t atmosphereUpdates_ = 0;
     DirectX::XMFLOAT4 cachedCloudMapWeather_{-1, -1, -1, -1};
     bool shadowValid_ = false, updateShadow_ = true;
@@ -411,11 +423,13 @@ class Renderer
         float mapSun = 0;
         CloudStyle style = CloudStyle::Classic;
     } lightDensitySource_;
+    bool dawnSeaActive_ = false;
     bool horizonLightGrid_ = false;
     bool rebuildLightDensity_ = false;
     uint64_t lightDensityUpdates_ = 0;
     bool rebuildIntegratedLight_ = false;
     DirectX::XMFLOAT4 integratedLightSun_{};
+    DirectX::XMFLOAT2 integratedLightWind_{};
     float integratedLightSteps_ = 0, integratedLightTop_ = 0;
     uint64_t integratedLightUpdates_ = 0;
     uint64_t nearCloudUpdates_ = 0;

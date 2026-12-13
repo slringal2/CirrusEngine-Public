@@ -148,7 +148,7 @@ float2 compositeFormationDensity(float3 p, float height, float backgroundHeight,
                                  bool detail, float background)
 {
     backgroundHeight = saturate(backgroundHeight);
-    if (FormationControls.x < 0.5 || FormationControls.y <= 0)
+    if (DAWN_SEA || FormationControls.x < 0.5 || FormationControls.y <= 0)
         return float2(background, backgroundHeight);
     float extra = 0;
     float extraHeightMoment = 0;
@@ -228,6 +228,8 @@ float2 compositeFormationDensity(float3 p, float height, float backgroundHeight,
 // 風で移流する座標系で局所渦の回転も戻す。背景との境は徐々に補正を弱める。
 float2 rotateFormationMotion(float2 p, float altitudeValue, float delta)
 {
+    if (DAWN_SEA)
+        return p;
     [loop]
     for (int i = 0; i < (int)FormationControls.x; ++i)
     {

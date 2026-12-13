@@ -195,6 +195,12 @@ void AerialCS(uint3 id : SV_DispatchThreadID)
     float3 scattering = 0, cloudFogScattering = 0;
     float phase = hg(dot(ray, SunDirection.xyz), 0.58);
     float3 skyAmbient = SkyAmbient.Load(int3(0, 0, 0)).rgb;
+    // 雲海の上の湿った空気。地表霧と同じ24区間で積分し、雲より奥にある霞を
+    // 手前の房へ重ねない。F10で雲を消した場合や他の天候では寄与しない。
+    float haze = 0.000026 * Atmosphere.y * smoothstep(0.38, 0.90, CloudLayer.z)
+                 * saturate(CloudLayer.w) * Controls.w;
+    float inversion = CloudLayer.x + 0.74 * CloudLayer.y;
+    float invWidth = rcp(max(300, 0.57 * CloudLayer.y));
     [loop]
     for (int i = 0; i < 24; i++)
     {
@@ -212,6 +218,12 @@ void AerialCS(uint3 id : SV_DispatchThreadID)
         float density = Weather.w * exp(-max(height, 0) / 520.0);
         float modulation = WeatherMap.SampleLevel(LinearWrap, advected / 65536, 1).g;
         density *= lerp(0.65, 1.35, modulation);
+        [branch]
+        if (haze > 0)
+        {
+            float altitudeOffset = (height - inversion) * invWidth;
+            density += haze * exp2(-altitudeOffset * altitudeOffset) * lerp(0.68, 1.32, modulation);
+        }
         if (WorldRendering.x > 0.5)
         {
             // 低い太陽で目立つ谷底の霧と、遠い丘を薄く覆う霞を足す。

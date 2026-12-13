@@ -500,13 +500,15 @@ float4 textureDebugView(float2 uv, int view)
         || view == 24 || view == 25 || view == 26 || view == 28 || view == 30
         || (view >= 35 && view <= 37))
         aspect = 1;
-    else if (view == 38 || view == 39)
+    else if (view == 38 || view == 39 || view == 40)
     {
         uint w = 0, h = 0;
         if (view == 38)
             HighCloudTypeMap.GetDimensions(w, h);
-        else
+        else if (view == 39)
             HighCloudCoverageMap.GetDimensions(w, h);
+        else if (CloudMaskArea.z > 0)
+            CloudMask.GetDimensions(w, h);
         aspect = w > 0 && h > 0 ? (float)w / h : 1;
     }
     else if (view == 18)
@@ -569,6 +571,11 @@ float4 textureDebugView(float2 uv, int view)
         return float4(HighCloudTypeMap.SampleLevel(LinearClamp, uv, 0).xxx, 1);
     if (view == 39)
         return float4(HighCloudCoverageMap.SampleLevel(LinearClamp, uv, 0).xxx, 1);
+    if (view == 40)
+    {
+        float value = CloudMaskArea.z > 0 ? CloudMask.SampleLevel(LinearClamp, uv, 0) : 1;
+        return float4(value.xxx, 1);
+    }
     if (view == 28)
     {
         float2 moments = CloudShadowMap.SampleLevel(LinearClamp, uv, 0);

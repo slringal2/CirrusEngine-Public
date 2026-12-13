@@ -20,13 +20,13 @@ if(WIN32)
   option(CIRRUS_BUILD_TEXTURE_STUDIO "Include the .NET 8 WinForms texture studio" OFF)
 
   add_executable(CirrusEngine WIN32 src/main.cpp src/renderer.cpp src/ui.cpp src/world.cpp src/scene_mesh.cpp src/model.cpp src/grass.cpp)
-  set(CIRRUS_SHADERS shaders/common.hlsli shaders/cloud_layers.hlsli shaders/formations.hlsli shaders/noise.hlsl shaders/clouds.hlsl shaders/cloud_antialias.hlsl shaders/atmosphere.hlsl shaders/scene.hlsl shaders/rain.hlsl shaders/lightning.hlsli shaders/mesh.hlsl shaders/geometry.hlsli)
+  set(CIRRUS_SHADERS shaders/common.hlsli shaders/cloud_layers.hlsli shaders/formations.hlsli shaders/noise.hlsl shaders/clouds.hlsl shaders/cloud_sea_dawn.hlsl shaders/cloud_antialias.hlsl shaders/atmosphere.hlsl shaders/scene.hlsl shaders/rain.hlsl shaders/lightning.hlsli shaders/mesh.hlsl shaders/geometry.hlsli)
   list(APPEND CIRRUS_SHADERS shaders/river_profile.hlsli shaders/river_water.hlsli shaders/grass.hlsl shaders/meadow.hlsli shaders/screen_lighting.hlsli)
   list(APPEND CIRRUS_SHADERS shaders/cloud_light_density.hlsl shaders/cloud_light_integral.hlsl shaders/cloud_repair_work.hlsl)
   # HLSL items must not become ClInclude: that runs the C++ IntelliSense parser.
   # Runtime compilation handles all entry points, so exclude FXCompile from MSBuild.
   set_source_files_properties(${CIRRUS_SHADERS} PROPERTIES VS_TOOL_OVERRIDE "None")
-  set_source_files_properties(shaders/noise.hlsl shaders/clouds.hlsl shaders/cloud_light_density.hlsl shaders/cloud_light_integral.hlsl shaders/cloud_repair_work.hlsl shaders/cloud_antialias.hlsl shaders/atmosphere.hlsl shaders/scene.hlsl shaders/rain.hlsl shaders/mesh.hlsl shaders/grass.hlsl
+  set_source_files_properties(shaders/noise.hlsl shaders/clouds.hlsl shaders/cloud_sea_dawn.hlsl shaders/cloud_light_density.hlsl shaders/cloud_light_integral.hlsl shaders/cloud_repair_work.hlsl shaders/cloud_antialias.hlsl shaders/atmosphere.hlsl shaders/scene.hlsl shaders/rain.hlsl shaders/mesh.hlsl shaders/grass.hlsl
     PROPERTIES VS_TOOL_OVERRIDE "FXCompile" VS_SETTINGS "ExcludedFromBuild=true" VS_SHADER_MODEL "5.0")
   target_sources(CirrusEngine PRIVATE ${CIRRUS_SHADERS} src/renderer.hpp src/shader_cache.hpp src/ui.hpp src/weather.hpp src/cloud_formations.hpp src/cloud_volume.hpp src/world.hpp src/scene_mesh.hpp src/grass.hpp)
   source_group("Shaders" FILES ${CIRRUS_SHADERS})
@@ -60,7 +60,8 @@ if(WIN32)
   install(DIRECTORY assets DESTINATION .)
   install(DIRECTORY docs DESTINATION .)
   install(DIRECTORY config DESTINATION .)
-  install(FILES README.md LICENSE start.cmd weather-demo.cmd cloud-formations.cmd DESTINATION .)
+  install(FILES README.md LICENSE start.cmd weather-demo.cmd cloud-formations.cmd cloud-sea.cmd
+                cloud-sea-dawn.cmd cloud-sea-gap.cmd DESTINATION .)
   install(FILES third_party/cgltf/LICENSE DESTINATION third_party/cgltf)
   install(FILES tests/pbr-panel.gltf DESTINATION tests)
 endif()
