@@ -78,6 +78,7 @@
     <None Include="cloud-formations.cmd" />
     <None Include="cloud-sea.cmd" />
     <None Include="cloud-sea-dawn.cmd" />
+    <None Include="cloud-sea-dawn-fast.cmd" />
     <None Include="cloud-sea-gap.cmd" />
     <None Include="config\formations.clouds" />
   </ItemGroup>

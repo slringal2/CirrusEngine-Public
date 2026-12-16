@@ -3,6 +3,10 @@
 #define CIRRUS_DAWN_SEA 1
 #include "common.hlsli"
 
+#if CIRRUS_DAWN_CACHE
+#include "cloud_dawn_density.hlsli"
+#endif
+
 bool dawnSolarDepth(Texture3D<float4> atlas, float3 p, float h, float density,
                     float mu, float distance, float transmittance, out float tau)
 {

@@ -217,7 +217,12 @@ float lightOpticalDepth(float3 p, float localDensity, out float sunwardFalloff,
             samplePosition += cone;
         }
         float footprint = filterLight ? max(0, (end - begin - 35) * 0.65) : 0;
+#if CIRRUS_DAWN_CACHE
+        // 直接追跡のノード位置は保ち、密度の取得だけを3D格子に置き換える。
+        float density = dawnRayDensity(samplePosition, i < 6);
+#else
         float density = cloudDensity(samplePosition, CUMULUS_CLOUDS || i < 6, footprint);
+#endif
         // The first solar probe already resolves the same shoulder as the eye sample.
         // Store the signed falloff over a reference 90 m. Fading very short segments
         // prevents a tiny difference at the shell boundary becoming a strong gradient.
@@ -844,7 +849,12 @@ CloudRayResult traceCloudRay(uint2 pixel)
         float distanceScale = lerp(0.60, 1, saturate(cursor / 18000));
         // Keep the high-frequency integration on the exposed surface. Farther
         // behind it at most T of any additional layer can reach the eye.
+#if CIRRUS_DAWN_CACHE
+        // 手前で光を64%以上遮った後だけ、内部の再分割と照明の更新頻度を抑える。
+        float screened = 1 - smoothstep(0.045, 0.36, accumulated.transmittance);
+#else
         float screened = budget * (1 - smoothstep(0.09, 0.63, accumulated.transmittance));
+#endif
         int maxRefinement = screened > 0.64 ? 2 : 3;
         refinement = min(refinement, maxRefinement);
         float baseStep = emptyStep * distanceScale * (1 + 0.7 * screened);
@@ -863,7 +873,11 @@ CloudRayResult traceCloudRay(uint2 pixel)
         while (!fineStep && coarse >= 0.001 && refinement < maxRefinement && ds > minStep * 1.15)
         {
             // 明確に雲塊を捉えたら中間の再試行だけを省く。始点は維持する。
+#if CIRRUS_DAWN_CACHE
+            int levels = coarse > 0.3 ? maxRefinement - refinement : 1;
+#else
             int levels = budget > 0.6 && coarse > 0.3 ? maxRefinement - refinement : 1;
+#endif
             refinement += levels;
             ds = max(minStep, ds * exp2(-levels));
             t = cursor + jitter * ds;

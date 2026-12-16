@@ -86,6 +86,8 @@ cirrus::Options arguments()
             o.lightning = false;
         else if (a == L"--full-cloud-lighting")
             o.fullCloudLighting = true;
+        else if (a == L"--dawn-light-cache" || a == L"--no-dawn-light-cache")
+            o.dawnLightCache = a == L"--dawn-light-cache";
         else if (a == L"--no-light-density-grid")
             o.lightDensityGrid = false;
         else if (a == L"--tile-cloud-repair")

@@ -15,6 +15,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Shaders", "Shaders", "{C946
 		shaders\cloud_layers.hlsli = shaders\cloud_layers.hlsli
 		shaders\clouds.hlsl = shaders\clouds.hlsl
 		shaders\cloud_sea_dawn.hlsl = shaders\cloud_sea_dawn.hlsl
+		shaders\cloud_dawn_density.hlsli = shaders\cloud_dawn_density.hlsli
 		shaders\common.hlsli = shaders\common.hlsli
 		shaders\geometry.hlsli = shaders\geometry.hlsli
 		shaders\grass.hlsl = shaders\grass.hlsl

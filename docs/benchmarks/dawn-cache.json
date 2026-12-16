@@ -1,0 +1,322 @@
+{
+  "reference_commit": "21d2c1008b70ef87e5571225da917eda6a56cd6d",
+  "adapter": "NVIDIA GeForce RTX 5080",
+  "configuration": "D3D11 Release x64, 1920x1080, Classic, Cloud sea, cloud-sea camera, no texture layers, dt=1/60",
+  "flight": "cruise, elevation=2.8, azimuth=29",
+  "timing_notes": "Windowed wall time with UI and Present, no vsync, no image export. Local frame-count stop. 120 warmup + 600 frames. High: AB, BA, AB. Medium: 3 separate runs. Desktop GPU shared with other tasks.",
+  "timing": {
+    "High": {
+      "median": {
+        "average_fps": 81.40216,
+        "mean_frame_ms": 12.284686,
+        "p95_frame_ms": 14.4201,
+        "p99_frame_ms": 15.6195
+      },
+      "runs": [
+        {
+          "average_fps": 81.40216,
+          "mean_frame_ms": 12.284686,
+          "p95_frame_ms": 14.4201,
+          "p99_frame_ms": 15.6195
+        },
+        {
+          "average_fps": 81.315163,
+          "mean_frame_ms": 12.297829,
+          "p95_frame_ms": 14.8842,
+          "p99_frame_ms": 15.6393
+        },
+        {
+          "average_fps": 84.151529,
+          "mean_frame_ms": 11.883325,
+          "p95_frame_ms": 14.2508,
+          "p99_frame_ms": 15.346
+        }
+      ]
+    },
+    "HighCached": {
+      "median": {
+        "average_fps": 194.719246,
+        "mean_frame_ms": 5.135599,
+        "p95_frame_ms": 7.343,
+        "p99_frame_ms": 8.1226
+      },
+      "runs": [
+        {
+          "average_fps": 194.719246,
+          "mean_frame_ms": 5.135599,
+          "p95_frame_ms": 7.343,
+          "p99_frame_ms": 7.9858
+        },
+        {
+          "average_fps": 190.718657,
+          "mean_frame_ms": 5.243326,
+          "p95_frame_ms": 7.5025,
+          "p99_frame_ms": 8.2882
+        },
+        {
+          "average_fps": 202.569534,
+          "mean_frame_ms": 4.936576,
+          "p95_frame_ms": 7.1396,
+          "p99_frame_ms": 8.1226
+        }
+      ]
+    },
+    "MediumCached": {
+      "median": {
+        "average_fps": 287.599252,
+        "mean_frame_ms": 3.47706,
+        "p95_frame_ms": 5.6635,
+        "p99_frame_ms": 6.4433
+      },
+      "runs": [
+        {
+          "average_fps": 217.490743,
+          "mean_frame_ms": 4.597897,
+          "p95_frame_ms": 11.401,
+          "p99_frame_ms": 16.8621
+        },
+        {
+          "average_fps": 287.599252,
+          "mean_frame_ms": 3.47706,
+          "p95_frame_ms": 5.6635,
+          "p99_frame_ms": 6.1692
+        },
+        {
+          "average_fps": 289.178451,
+          "mean_frame_ms": 3.458072,
+          "p95_frame_ms": 5.5468,
+          "p99_frame_ms": 6.4433
+        }
+      ]
+    }
+  },
+  "quality": {
+    "fly": {
+      "frames": 216,
+      "path": "cruise",
+      "elevation": 2.8,
+      "azimuth": 29.0,
+      "active": true,
+      "mae": 0.4188,
+      "p99": 6.0,
+      "max": 34,
+      "percent_ge_10": 0.0984
+    },
+    "sun": {
+      "frames": 104,
+      "path": "static",
+      "elevation": 2.8,
+      "azimuth": 3.0,
+      "active": true,
+      "mae": 0.5058,
+      "p99": 7.0,
+      "max": 46,
+      "percent_ge_10": 0.2749
+    },
+    "still": {
+      "frames": 216,
+      "path": "static",
+      "elevation": 2.8,
+      "azimuth": 29.0,
+      "active": true,
+      "mae": 0.4587,
+      "p99": 7.0,
+      "max": 42,
+      "percent_ge_10": 0.206
+    },
+    "side": {
+      "frames": 132,
+      "path": "cruise",
+      "elevation": 5.1,
+      "azimuth": 129.0,
+      "active": true,
+      "mae": 0.2765,
+      "p99": 4.0,
+      "max": 27,
+      "percent_ge_10": 0.0119
+    },
+    "dim": {
+      "frames": 132,
+      "path": "cruise",
+      "elevation": 2.1,
+      "azimuth": 18.0,
+      "active": true,
+      "mae": 0.418,
+      "p99": 7.0,
+      "max": 41,
+      "percent_ge_10": 0.1372
+    },
+    "day": {
+      "frames": 216,
+      "path": "cruise",
+      "elevation": 17.0,
+      "azimuth": 65.0,
+      "active": false,
+      "mae": 0.0,
+      "p99": 0.0,
+      "max": 0,
+      "percent_ge_10": 0.0
+    },
+    "low": {
+      "frames": 132,
+      "path": "cruise",
+      "elevation": 1.9,
+      "azimuth": 29.0,
+      "active": false,
+      "mae": 0.0,
+      "p99": 0.0,
+      "max": 0,
+      "percent_ge_10": 0.0
+    },
+    "medium": {
+      "frames": 216,
+      "path": "cruise",
+      "elevation": 2.8,
+      "azimuth": 29.0,
+      "active": true,
+      "mae": 1.4371,
+      "p99": 18.0,
+      "max": 70,
+      "percent_ge_10": 2.3925
+    }
+  },
+  "quality_notes": "One matched 1080p frame per case vs original High. Absolute difference of RGB output channel values [0,255], HUD disabled. percent_ge_10 uses per-pixel MAE. Final pass times are independent of the wall-clock runs.",
+  "direct_sun_diagnostic": {
+    "adapter": "NVIDIA GeForce RTX 5080",
+    "scene": "Classic High, dawn sea, 2.8/29, cruise at 1/60, UI off",
+    "width": 1920,
+    "frames": [
+      33,
+      56
+    ],
+    "conditions": [
+      "normal",
+      "direct solar ray fallback replaced with constant",
+      "direct solar and sky ray fallbacks replaced with constants",
+      "flat lighting, same density and transmission march"
+    ],
+    "measurement": "D3D11 timestamps in ms. Per frame, replay CloudCS and PackedRepairCS in balanced order into scratch buffers. The full pipeline and history run once normally before each replay. Same pixel list, no feedback. Excludes grid generation, temporal reprojection, repair queue, TAA and all other passes. Ablation estimate, not isolated instruction times.",
+    "timings": {
+      "main": {
+        "mean": [
+          7.652102666666668,
+          2.2750933333333334,
+          2.092428,
+          1.672732
+        ],
+        "median": [
+          7.866784,
+          2.18192,
+          2.049616,
+          1.4908000000000001
+        ],
+        "median_paired_savings_pct": [
+          0.0,
+          71.13105862572972,
+          73.85405173231536,
+          81.44382445689338
+        ],
+        "faster_frames": [
+          0,
+          24,
+          24,
+          24
+        ]
+      },
+      "repair": {
+        "mean": [
+          4.639109333333334,
+          1.6172733333333336,
+          1.328128,
+          0.867696
+        ],
+        "median": [
+          4.236112,
+          1.5631680000000001,
+          0.990624,
+          0.497664
+        ],
+        "median_paired_savings_pct": [
+          0.0,
+          62.52080215164503,
+          74.78818893564315,
+          84.04358462653765
+        ],
+        "faster_frames": [
+          0,
+          24,
+          24,
+          24
+        ]
+      },
+      "both": {
+        "mean": [
+          12.291212,
+          3.892366666666667,
+          3.420556000000001,
+          2.540428
+        ],
+        "median": [
+          12.000384,
+          3.765552,
+          3.271552,
+          2.6250400000000003
+        ],
+        "median_paired_savings_pct": [
+          0.0,
+          67.96964616892907,
+          72.87721901046349,
+          78.10250394101836
+        ],
+        "faster_frames": [
+          0,
+          24,
+          24,
+          24
+        ]
+      }
+    }
+  },
+  "trace_notes": "High only, no UI. Per-pass D3D11 timestamps on frames 37-650. Separate timing test, frames 106-122 also captured for scroll comparisons. Reported means in ms include grid construction.",
+  "trace_mean_ms": {
+    "High": {
+      "cloud_march": 6.862704104234529,
+      "temporal": 4.439865537459279,
+      "total": 11.72909514006514
+    },
+    "HighCached": {
+      "cloud_march": 2.6321007947882733,
+      "temporal": 1.7941409250814346,
+      "total": 4.942924820846913
+    }
+  },
+  "cache_update_frames": [
+    {
+      "frame": 111,
+      "kind": "scroll",
+      "gpu_ms": 3.950464
+    },
+    {
+      "frame": 511,
+      "kind": "scroll",
+      "gpu_ms": 6.84464
+    },
+    {
+      "frame": 602,
+      "kind": "full",
+      "gpu_ms": 7.866944
+    }
+  ],
+  "scroll_test": {
+    "frames": [
+      106,
+      122
+    ],
+    "forced_rebuild_frames": [
+      103,
+      118
+    ],
+    "mean_rgb_mae": 0.0028919582879448073,
+    "max_channel_difference": 10.0
+  }
+}

@@ -44,6 +44,11 @@ try {
         @{name='sea-dawn';args=$seaDawnScene},
         @{name='sea-dawn-reference';args=$seaDawnScene + @('--no-cloud-fast-march')},
         @{name='sea-dawn-flight';args=$seaDawnScene + @('--camera-path','cruise','--tile-cloud-repair','--frames','144')},
+        @{name='sea-dawn-cached';args=$seaDawnScene + @('--dawn-light-cache')},
+        @{name='sea-dawn-cached-flight';args=$seaDawnScene + @('--dawn-light-cache','--camera-path','cruise','--frames','144')},
+        @{name='sea-dawn-cached-tile';args=$seaDawnScene + @('--dawn-light-cache','--tile-cloud-repair','--camera-path','cruise','--frames','144')},
+        @{name='sea-dawn-cached-wind';args=$seaDawnScene + @('--dawn-light-cache','--fixed-dt','0.1','--frames','110')},
+        @{name='sea-dawn-cached-disabled';args=$seaDawnScene + @('--dawn-light-cache','--no-light-density-grid')},
         @{name='sea-dawn-wind';args=$seaDawnScene + @('--fixed-dt','0.1','--frames','110')},
         @{name='sea-dawn-clock';args=$seaScene + @('--time','5.33','--day-seconds','600','--frames','60')},
         @{name='sea-dawn-grazing';args=$seaScene + @('--sun-elevation','1.9','--sun-azimuth','29')},
@@ -228,29 +233,64 @@ try {
         [Math]::Abs($seaDawn.shadow_transmittance.mean - $dawnReference.shadow_transmittance.mean) -gt 0.00001) {
         throw 'Dawn specialization changed the solar sample budget or transmittance'
     }
+    # Keep both repair implementations on the same density path. The cruise
+    # crosses the local boundary once. Horizontal wind requires a full rebuild.
+    $cachedFlight = $cirrusReports['sea-dawn-cached-flight']
+    $cachedTile = $cirrusReports['sea-dawn-cached-tile']
+    $cachedWind = $cirrusReports['sea-dawn-cached-wind'].cloud_optimization
+    $disabledCache = $cirrusReports['sea-dawn-cached-disabled'].cloud_optimization
+    if ($seaDawn.cloud_optimization.dawn_light_cache_active -or
+        !$disabledCache.dawn_light_cache_requested -or $disabledCache.dawn_light_cache_active -or
+        $disabledCache.dawn_cache_updates -ne 0 -or
+        !$cirrusReports['sea-dawn-cached'].cloud_optimization.dawn_light_cache_active -or
+        $cachedWind.dawn_cache_updates -ne 2 -or $cachedWind.dawn_cache_scrolls -ne 0) {
+        throw 'Invalid dawn density cache activation or wind refresh'
+    }
+    foreach ($report in @($cachedFlight, $cachedTile)) {
+        if (!$report.cloud_optimization.dawn_light_cache_active -or
+            $report.cloud_optimization.dawn_cache_updates -ne 2 -or
+            $report.cloud_optimization.dawn_cache_scrolls -ne 1 -or
+            $report.cloud_reconstruction.full_refresh_frames -ne 1 -or
+            $report.cloud_reconstruction.repair_pixels -lt 1 -or
+            $report.cloud_reconstruction.phases -ne 4 -or
+            [Math]::Abs($report.cloud_transmittance.mean - $dawnFlight.cloud_transmittance.mean) -gt 0.002) {
+            throw 'Dawn cache lost visibility, checkerboard coverage or the scrolling update'
+        }
+    }
+    if ($cachedFlight.cloud_reconstruction.repair_mode -ne 'packed' -or
+        $cachedTile.cloud_reconstruction.repair_mode -ne 'tile' -or
+        (Get-FileHash -LiteralPath (Join-Path $cirrusOutput 'sea-dawn-cached-flight.png')).Hash -ne
+        (Get-FileHash -LiteralPath (Join-Path $cirrusOutput 'sea-dawn-cached-tile.png')).Hash) {
+        throw 'Packed and tile repair disagree on the cached dawn frame'
+    }
     # Transmittance alone will not catch over-darkening from sun-depth interpolation.
     # Sample RGB on a sparse lattice independent of the four checkerboard phases.
-    $dawnBitmaps = @()
-    try {
-        foreach ($file in @('sea-dawn.png','sea-dawn-reference.png')) {
-            $dawnBitmaps += [System.Drawing.Bitmap]::new((Join-Path $cirrusOutput $file))
-        }
-        $rgbError = 0.0
-        $channels = 0
-        for ($y = 3; $y -lt $dawnBitmaps[0].Height; $y += 7) {
-            for ($x = 3; $x -lt $dawnBitmaps[0].Width; $x += 7) {
-                $a = $dawnBitmaps[0].GetPixel($x,$y)
-                $b = $dawnBitmaps[1].GetPixel($x,$y)
-                $rgbError += [Math]::Abs([int]$a.R - $b.R) + [Math]::Abs([int]$a.G - $b.G) + [Math]::Abs([int]$a.B - $b.B)
-                $channels += 3
+    function Assert-DawnColorAgreement([string]$firstFile, [string]$secondFile) {
+        $dawnBitmaps = @()
+        try {
+            foreach ($file in @($firstFile,$secondFile)) {
+                $dawnBitmaps += [System.Drawing.Bitmap]::new((Join-Path $cirrusOutput $file))
             }
+            $rgbError = 0.0
+            $channels = 0
+            for ($y = 3; $y -lt $dawnBitmaps[0].Height; $y += 7) {
+                for ($x = 3; $x -lt $dawnBitmaps[0].Width; $x += 7) {
+                    $a = $dawnBitmaps[0].GetPixel($x,$y)
+                    $b = $dawnBitmaps[1].GetPixel($x,$y)
+                    $rgbError += [Math]::Abs([int]$a.R - $b.R) + [Math]::Abs([int]$a.G - $b.G) + [Math]::Abs([int]$a.B - $b.B)
+                    $channels += 3
+                }
+            }
+            if ($rgbError / $channels -gt 1.0) {
+                throw ("Dawn RGB error above 1/255 in $secondFile (" + ($rgbError / $channels) + ')')
+            }
+        } finally {
+            foreach ($bitmap in $dawnBitmaps) { $bitmap.Dispose() }
         }
-        if ($rgbError / $channels -gt 1.0) {
-            throw ('Dawn mean absolute RGB error above 1/255: ' + ($rgbError / $channels))
-        }
-    } finally {
-        foreach ($bitmap in $dawnBitmaps) { $bitmap.Dispose() }
     }
+    Assert-DawnColorAgreement 'sea-dawn.png' 'sea-dawn-reference.png'
+    Assert-DawnColorAgreement 'sea-dawn.png' 'sea-dawn-cached.png'
+    Assert-DawnColorAgreement 'sea-dawn-flight.png' 'sea-dawn-cached-flight.png'
     if ($seaFlight.cloud_settings.deck_daylight -ne 1 -or $seaDawn.cloud_settings.deck_daylight -ne 0 -or
         $cirrusReports['cloud-half'].cloud_settings.deck_daylight -ne 0) {
         throw 'Cloud sea daylight must be present by day and absent at dawn and in other weather'

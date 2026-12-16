@@ -61,7 +61,7 @@ if(WIN32)
   install(DIRECTORY docs DESTINATION .)
   install(DIRECTORY config DESTINATION .)
   install(FILES README.md LICENSE start.cmd weather-demo.cmd cloud-formations.cmd cloud-sea.cmd
-                cloud-sea-dawn.cmd cloud-sea-gap.cmd DESTINATION .)
+                cloud-sea-dawn.cmd cloud-sea-dawn-fast.cmd cloud-sea-gap.cmd DESTINATION .)
   install(FILES third_party/cgltf/LICENSE DESTINATION third_party/cgltf)
   install(FILES tests/pbr-panel.gltf DESTINATION tests)
 endif()

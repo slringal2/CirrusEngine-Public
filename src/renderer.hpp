@@ -27,7 +27,9 @@ inline constexpr UINT cloudRegionCoverageSlot = cloudRegionTypeSlot + 1;
 inline constexpr UINT lightDensitySlot = cloudRegionCoverageSlot + 1; // t50
 inline constexpr UINT repairWorkSlot = lightDensitySlot + 1, repairCountSlot = repairWorkSlot + 1;
 inline constexpr UINT cloudMaskSlot = repairCountSlot + 1; // t53
-inline constexpr UINT shaderResourceCount = cloudMaskSlot + 1;
+inline constexpr UINT dawnDensitySlot = cloudMaskSlot + 1; // t54
+inline constexpr UINT distantDensitySlot = dawnDensitySlot + 1; // t55
+inline constexpr UINT shaderResourceCount = distantDensitySlot + 1;
 using ShaderResources = std::array<ID3D11ShaderResourceView *, shaderResourceCount>;
 enum class Quality
 {
@@ -128,6 +130,7 @@ struct Options
     bool weatherDemo = false, rain = true, lightning = true;
     bool fullCloudLighting = false, cloudFastMarch = true;
     bool lightDensityGrid = true;
+    bool dawnLightCache = false;
     bool packedCloudRepair = true;
     bool ssao = true, screenShadows = true, grassShadows = true;
     bool cloudTaa = true, checkerboard = true, classicFast = false, nearCloudVoxels = true;
@@ -239,6 +242,8 @@ struct ShaderSet
     CloudRepairShader fastClassicRepair;
     ComPtr<ID3D11ComputeShader> dawnSeaMarchCS, dawnSeaTemporalCS;
     CloudRepairShader dawnSeaRepair;
+    ComPtr<ID3D11ComputeShader> dawnDensityCS, cachedDawnMarchCS;
+    CloudRepairShader cachedDawnRepair;
     std::array<CloudShaderSet, 2> cloudStyles;
     bool generalFourPhase = false;
     ComPtr<ID3D11InputLayout> geometryLayout, meshLayout;
@@ -291,6 +296,8 @@ class Renderer
     VolumeTexture makeVolume(int width, int height, int depth, DXGI_FORMAT format);
     void updateCloudOcclusion(bool shareLighting, const DirectX::XMFLOAT4 &previousSun);
     void updateLightDensity(bool shareLighting);
+    void buildDawnDensity();
+    void bindVolumeParameters(const void *parameters);
     int checkerPhases(const ShaderSet &set) const;
     void makeCloudRawTargets(int phases);
     void prepareRepairWork();
@@ -357,7 +364,7 @@ class Renderer
     ComPtr<ID3D11ShaderResourceView> depthSRV_;
     ComPtr<ID3D11DepthStencilView> terrainDepthView_, nearDepthView_, grassShadowView_;
     ComPtr<ID3D11ShaderResourceView> terrainDepthSRV_, nearDepthSRV_, grassShadowSRV_;
-    ComPtr<ID3D11Buffer> frameBuffer_, passBuffer_, noiseBuffer_, vertices_, indices_;
+    ComPtr<ID3D11Buffer> frameBuffer_, passBuffer_, volumeParams_, vertices_, indices_;
     ComPtr<ID3D11ShaderResourceView> baseNoise_, detailNoise_, towerControl_, cloudWarp_;
     UINT baseNoiseSize_ = 128, detailNoiseSize_ = 128;
     double towerBakeMs_ = 0;
@@ -370,7 +377,7 @@ class Renderer
         cloudMap_, cloudHeightLut_, shadowMap_, transmittance_, sky_, skyAmbient_, cloudRaw_,
         metaRaw_, reconstruction_, previousReconstruction_, screenVisibility_;
     VolumeTexture cloudOcclusion_, nearCloudLight_, nearCloud_, nearCloudMoment_;
-    VolumeTexture lightDensity_, integratedLight_;
+    VolumeTexture lightDensity_, integratedLight_, dawnDensity_;
     Texture repairWork_, repairCount_;
     ComPtr<ID3D11Buffer> repairArgs_;
     ComPtr<ID3D11UnorderedAccessView> repairArgsUav_;
@@ -425,6 +432,9 @@ class Renderer
         DirectX::XMFLOAT4 dawnRegion{};
     } lightDensitySource_;
     bool dawnSeaActive_ = false;
+    bool dawnCacheActive_ = false, dawnCacheValid_ = false;
+    DirectX::XMFLOAT2 dawnCacheCenter_{};
+    uint64_t dawnCacheUpdates_ = 0, dawnCacheScrolls_ = 0;
     bool horizonLightGrid_ = false;
     bool rebuildHorizonDensity_ = false, rebuildHorizonLight_ = false;
     uint64_t horizonDensityUpdates_ = 0, horizonLightUpdates_ = 0;

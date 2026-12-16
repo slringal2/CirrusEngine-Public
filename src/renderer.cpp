@@ -31,6 +31,8 @@ constexpr std::array<int, 4> shadowSizes{256, 512, 768, 1536};
 constexpr int cloudOcclusionXZ = 128, cloudOcclusionY = 24;
 constexpr int lightDensityXZ = 192, lightDensityY = 48;
 constexpr int integratedLightXZ = 128, integratedLightY = 32;
+// cloud_dawn_density.hlsli と揃える。RG8 で局所48層＋中距離32層、計22.5 MiB。
+constexpr int dawnDensityXZ = 384, dawnDensityY = 48 + 32;
 // The horizon uses half as many height slices, packed above the regular volume.
 constexpr int horizonDensityY = lightDensityY / 2, horizonLightY = integratedLightY / 2;
 constexpr float flightStartHeight = 32.0f;
@@ -521,6 +523,24 @@ ShaderSet Renderer::compileShaders()
         cs(dawnFile, "CloudCS", s.dawnSeaMarchCS);
         cs(dawnFile, "TemporalCS", s.dawnSeaTemporalCS);
         compileRepair(s.dawnSeaRepair, nullptr, dawnFile);
+        // 専用カーネルに分け、通常版に分岐や追加の格子参照を持ち込まない。
+        if ((options_.dawnLightCache || options_.checkShaders)
+            && std::filesystem::exists(path(L"cloud_dawn_density.hlsli")))
+        {
+            UINT support = 0;
+            constexpr UINT required = D3D11_FORMAT_SUPPORT_TEXTURE3D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE
+                                      | D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
+            if (options_.checkShaders || (SUCCEEDED(device_->CheckFormatSupport(DXGI_FORMAT_R8G8_UNORM, &support))
+                                           && (support & required) == required))
+            {
+                const D3D_SHADER_MACRO cached[] = {{"CIRRUS_DAWN_CACHE", "1"}, {nullptr, nullptr}};
+                cs(dawnFile, "DawnDensityCS", s.dawnDensityCS, cached);
+                cs(dawnFile, "CloudCS", s.cachedDawnMarchCS, cached);
+                compileRepair(s.cachedDawnRepair, cached, dawnFile);
+            }
+            else
+                log("RG8 3D UAV unavailable. Using the regular dawn shader.");
+        }
     }
     classicBuild.get();
     cumulusBuild.get();
@@ -609,6 +629,18 @@ Texture Renderer::makeTexture(int w, int h, DXGI_FORMAT format, bool target, boo
     return result;
 }
 
+// 3D ノイズ生成と朝焼けの密度生成は別々の Dispatch。b1 は各回に全16バイトを設定。
+void Renderer::bindVolumeParameters(const void *parameters)
+{
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    require(context_->Map(volumeParams_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped),
+            "Volume parameters");
+    std::memcpy(mapped.pData, parameters, 16);
+    context_->Unmap(volumeParams_.Get(), 0);
+    ID3D11Buffer *cb = volumeParams_.Get();
+    context_->CSSetConstantBuffers(1, 1, &cb);
+}
+
 void Renderer::updateCloudNoise()
 {
     const auto &packDirectory = options_.cloudTextureDirectory;
@@ -659,14 +691,8 @@ void Renderer::updateCloudNoise()
         ud.Texture3D.WSize = size;
         ComPtr<ID3D11UnorderedAccessView> uav;
         require(device_->CreateUnorderedAccessView(texture.Get(), &ud, &uav), "Noise UAV");
-        D3D11_MAPPED_SUBRESOURCE m{};
-        require(context_->Map(noiseBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m),
-                "Noise parameters");
         const std::array<UINT, 4> parameters{size, kind, 0, 0};
-        std::memcpy(m.pData, parameters.data(), 16);
-        context_->Unmap(noiseBuffer_.Get(), 0);
-        ID3D11Buffer *cb = noiseBuffer_.Get();
-        context_->CSSetConstantBuffers(1, 1, &cb);
+        bindVolumeParameters(parameters.data());
         compute(shaders_.noiseCS.Get(), (size + 7) / 8, (size + 7) / 8, (size + 7) / 8, {uav.Get()},
                 {});
         context_->GenerateMips(output.Get());
@@ -714,7 +740,7 @@ void Renderer::initializeResources()
     b.ByteWidth = sizeof(XMFLOAT4X4);
     require(device_->CreateBuffer(&b, nullptr, &passBuffer_), "Geometry pass constants");
     b.ByteWidth = 16;
-    require(device_->CreateBuffer(&b, nullptr, &noiseBuffer_), "Noise constants");
+    require(device_->CreateBuffer(&b, nullptr, &volumeParams_), "Volume constants");
     D3D11_SAMPLER_DESC sd{};
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -1520,6 +1546,33 @@ void Renderer::updateLightDensity(bool shareLighting)
     constants_.lightDensityRegion = region;
 }
 
+void Renderer::buildDawnDensity()
+{
+    if (!dawnCacheActive_ || (dawnCacheValid_ && !rebuildLightDensity_))
+        return;
+    if (!dawnDensity_.srv)
+        dawnDensity_ = makeVolume(dawnDensityXZ, dawnDensityY, dawnDensityXZ, DXGI_FORMAT_R8G8_UNORM);
+
+    // 局所の中心だけが移ったときに限り、移動後と重なる領域を再利用できる。
+    // 探索用の平面地形では惑星中心もカメラに追従するため、全領域を更新する。
+    const bool scroll = dawnCacheValid_ && !rebuildHorizonDensity_ && !world_;
+    struct Parameters
+    {
+        XMFLOAT2 previousCenter;
+        UINT scrollOnly, width;
+    };
+    static_assert(sizeof(Parameters) == 16);
+    const Parameters params{dawnCacheCenter_, scroll ? 1u : 0u, dawnDensityXZ};
+    bindVolumeParameters(&params);
+    compute(shaders_.dawnDensityCS.Get(), dawnDensityXZ / 4, dawnDensityY / 4, dawnDensityXZ / 4,
+            {dawnDensity_.uav.Get()}, resources());
+    dawnCacheCenter_ = {constants_.lightDensityRegion.x, constants_.lightDensityRegion.y};
+    dawnCacheValid_ = true;
+    ++dawnCacheUpdates_;
+    if (scroll)
+        ++dawnCacheScrolls_;
+}
+
 void Renderer::updateConstants()
 {
     // 雨・湿度・風は天候の補間値、操作した雲の項目だけはパネルの値を使う。
@@ -1842,6 +1895,11 @@ void Renderer::updateConstants()
     updateCloudOcclusion(shareLighting, previousSun);
     dawnSeaActive_ = canUseDawnSea();
     updateLightDensity(shareLighting);
+    dawnCacheActive_ = options_.dawnLightCache && shaders_.dawnDensityCS
+                       && constants_.dawnLightRegion.z > 0;
+    // F11、天候や設定の遷移、雲中への出入りをまたいで古い格子を復帰させない。
+    if (!dawnCacheActive_)
+        dawnCacheValid_ = false;
     D3D11_MAPPED_SUBRESOURCE mapped{};
     require(context_->Map(frameBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped),
             "Map frame constants");
@@ -2141,9 +2199,9 @@ void Renderer::frame(double dt, bool focused)
     const auto *repairShaders = fast ? &shaders_.fastClassicRepair : &cloudShaders.repair;
     if (dawnSeaActive_)
     {
-        march = shaders_.dawnSeaMarchCS.Get();
+        march = dawnCacheActive_ ? shaders_.cachedDawnMarchCS.Get() : shaders_.dawnSeaMarchCS.Get();
         temporal = shaders_.dawnSeaTemporalCS.Get();
-        repairShaders = &shaders_.dawnSeaRepair;
+        repairShaders = dawnCacheActive_ ? &shaders_.cachedDawnRepair : &shaders_.dawnSeaRepair;
     }
 
     // 1. 大気の太陽透過率LUT → 雲の配置・高度LUT → 雲影。
@@ -2209,6 +2267,7 @@ void Renderer::frame(double dt, bool focused)
     input[25] = nullptr;
     compute(shaders_.skyAmbientCS.Get(), 1, 1, 1, {skyAmbient_.uav.Get()}, input);
     stamp(4);
+    buildDawnDensity();
     if (rebuildLightDensity_)
     {
         input = resources();
@@ -2258,6 +2317,16 @@ void Renderer::frame(double dt, bool focused)
     input[19] = nullptr;
     if (fast)
         input[29] = cloudOcclusion_.srv.Get();
+    // 読み出しは主描画と修復だけ。密度を生成する UAV と同時に束縛しない。
+    auto bindDawnCache = [&](ShaderResources &inputs)
+    {
+        if (dawnCacheActive_)
+        {
+            inputs[dawnDensitySlot] = dawnDensity_.srv.Get();
+            inputs[distantDensitySlot] = lightDensity_.srv.Get();
+        }
+    };
+    bindDawnCache(input);
     const UINT clearMask[4]{};
     const int write = 1 - historyIndex_;
     if (fullCloudRefresh_)
@@ -2301,6 +2370,7 @@ void Renderer::frame(double dt, bool focused)
             // 位相による明るさの差を避けるため、通常描画と同じ照明の共有条件を使う。
             if (fast)
                 input[29] = cloudOcclusion_.srv.Get();
+            bindDawnCache(input);
             const auto &repair = *repairShaders;
             const auto tile = repair.pixelsPerGroup;
             ID3D11Buffer *indirectArguments = nullptr;
@@ -3456,6 +3526,10 @@ std::string Renderer::diagnostics()
         << ", \"light_density_grid_updates\": " << lightDensityUpdates_
         << ", \"integrated_light_updates\": " << integratedLightUpdates_
         << ", \"dawn_light_grid_active\": " << (constants_.dawnLightRegion.z > 0 ? "true" : "false")
+        << ", \"dawn_light_cache_requested\": " << (options_.dawnLightCache ? "true" : "false")
+        << ", \"dawn_light_cache_active\": " << (dawnCacheActive_ ? "true" : "false")
+        << ", \"dawn_cache_updates\": " << dawnCacheUpdates_
+        << ", \"dawn_cache_scrolls\": " << dawnCacheScrolls_
         << ", \"horizon_density_updates\": " << horizonDensityUpdates_
         << ", \"horizon_light_updates\": " << horizonLightUpdates_
         << ", \"shadow_updates\": " << shadowUpdates_
